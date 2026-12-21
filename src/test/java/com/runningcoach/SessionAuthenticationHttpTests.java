@@ -8,22 +8,28 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import com.runningcoach.annotation.RequireSession;
 import com.runningcoach.service.GarminService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class SessionFilterHttpTests {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+		properties = "spring.sql.init.mode=never")
+@Import(SessionAuthenticationHttpTests.TestEndpoints.class)
+class SessionAuthenticationHttpTests {
 	@LocalServerPort
 	private int port;
 	@MockitoBean
 	private GarminService service;
 
 	@Test
-	void filtersGarminRequestsButNotHealthOrPreflight() throws Exception {
+	void protectsGarminRequestsButNotHealthOrPreflight() throws Exception {
 		HttpClient client = HttpClient.newHttpClient();
 		String base = "http://localhost:" + port;
 		HttpResponse<String> denied = client.send(HttpRequest.newBuilder(URI.create(base + "/api/garmin/status"))
@@ -43,5 +49,35 @@ class SessionFilterHttpTests {
 		HttpResponse<String> health = client.send(HttpRequest.newBuilder(URI.create(base + "/api/health"))
 				.GET().build(), HttpResponse.BodyHandlers.ofString());
 		assertEquals(200, health.statusCode());
+	}
+
+	@Test
+	void annotationControlsAuthenticationIndependentlyOfPath() throws Exception {
+		HttpClient client = HttpClient.newHttpClient();
+		String base = "http://localhost:" + port;
+		HttpResponse<String> publicResponse = client.send(
+				HttpRequest.newBuilder(URI.create(base + "/api/garmin/public-test")).GET().build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertEquals(200, publicResponse.statusCode());
+
+		HttpResponse<String> protectedResponse = client.send(
+				HttpRequest.newBuilder(URI.create(base + "/api/protected-test")).GET().build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertEquals(401, protectedResponse.statusCode());
+		assertTrue(protectedResponse.body().contains("SESSION_REQUIRED"));
+	}
+
+	@RestController
+	static class TestEndpoints {
+		@GetMapping("/api/garmin/public-test")
+		String publicEndpoint() {
+			return "public";
+		}
+
+		@RequireSession
+		@GetMapping("/api/protected-test")
+		String protectedEndpoint() {
+			return "protected";
+		}
 	}
 }

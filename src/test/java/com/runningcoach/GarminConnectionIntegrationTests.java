@@ -27,7 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @EnabledIfEnvironmentVariable(named = "GARMIN_INTEGRATION_TEST", matches = "true")
-@SpringBootTest(properties = "GARMIN_KEY_ENCRYPTION_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+@SpringBootTest(properties = {
+		"GARMIN_KEY_ENCRYPTION_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"spring.sql.init.mode=never"
+})
 @Transactional
 class GarminConnectionIntegrationTests {
 	@Autowired JdbcTemplate jdbc;

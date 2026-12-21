@@ -1,6 +1,6 @@
 package com.runningcoach.controller;
 
-import static com.runningcoach.filter.SessionAuthenticationFilter.ATHLETE_SESSION;
+import static com.runningcoach.interceptor.SessionAuthenticationInterceptor.ATHLETE_SESSION;
 
 import java.util.Map;
 
@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.runningcoach.annotation.RequireSession;
 import com.runningcoach.dto.garmin.ConnectGarminRequest;
 import com.runningcoach.dto.garmin.ConnectGarminResponse;
 import com.runningcoach.dto.garmin.DisconnectGarminResponse;
@@ -41,17 +42,20 @@ public class GarminController {
 		this.service = service;
 	}
 
+	@RequireSession
 	@GetMapping("/status")
 	public GarminStatusResponse status(@RequestAttribute(ATHLETE_SESSION) AthleteSession session) {
 		return service.status(session);
 	}
 
+	@RequireSession
 	@PutMapping("/connection")
 	public ConnectGarminResponse connect(@RequestAttribute(ATHLETE_SESSION) AthleteSession session,
 			@RequestBody ConnectGarminRequest body) {
 		return new ConnectGarminResponse(true, service.connect(session, body.apiKey));
 	}
 
+	@RequireSession
 	@DeleteMapping("/connection")
 	public DisconnectGarminResponse disconnect(@RequestAttribute(ATHLETE_SESSION) AthleteSession session) {
 		return new DisconnectGarminResponse(service.disconnect(session));

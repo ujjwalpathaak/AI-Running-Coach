@@ -15,7 +15,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.context.WebApplicationContext;
 
-import com.runningcoach.filter.SessionAuthenticationFilter;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.service.GarminService;
 import com.runningcoach.service.GarminApiClient.GarminApiException;
@@ -32,12 +31,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.sql.init.mode=never")
 class GarminConnectionControllerTests {
 	@MockitoBean
 	private GarminService connections;
-	@Autowired
-	private SessionAuthenticationFilter authenticationFilter;
 	@Autowired
 	private WebApplicationContext context;
 	private final AthleteSession session = new AthleteSession(UUID.randomUUID(), "subject");
@@ -45,8 +42,7 @@ class GarminConnectionControllerTests {
 
 	@BeforeEach
 	void setup() {
-		mvc = MockMvcBuilders.webAppContextSetup(context)
-				.addFilters(authenticationFilter).build();
+		mvc = MockMvcBuilders.webAppContextSetup(context).build();
 		when(connections.authenticate("session")).thenReturn(Optional.of(session));
 	}
 

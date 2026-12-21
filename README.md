@@ -28,8 +28,9 @@ not check Node.js or other dependencies.
 `{"connected": false}` otherwise. It checks PostgreSQL, not Redis or Garmin's
 live availability. Connecting and disconnecting Garmin are also implemented in
 Spring Boot. Run syncing, run details, and cache operations still use Node.js.
-Spring's session filter protects `/api/garmin` routes; `/api/health` remains
-public. The controller receives the authenticated athlete from the filter.
+Garmin endpoints use `@RequireSession`; `/api/health` remains public. The session
+interceptor supplies the authenticated athlete to annotated endpoints. New
+endpoints must also use `@RequireSession` when they require authentication.
 Garmin request and response DTOs are in `src/main/java/com/runningcoach/dto/garmin`.
 
 Spring verifies the Garmin key and stores it using the same AES-256-GCM format
@@ -38,15 +39,20 @@ The shared `SecretEncryptionService` can also encrypt other application secrets;
 it currently uses the same `GARMIN_KEY_ENCRYPTION_KEY` configuration.
 Redis must be available to connect or disconnect,
 so shared caches can be invalidated; otherwise the operation returns HTTP 503.
-`CacheService` provides reusable Redis key and prefix deletion.
+`CacheService` provides reusable deletion of exact Redis keys. Garmin run keys
+are not cleared by prefix when connecting or disconnecting.
 
 For development, Spring's Garmin endpoints allow credentialed requests from any
 origin. This is unsafe for production: restrict origins and restore CSRF
 protection before deploying. Node.js continues to use `CLIENT_ORIGINS`.
 
-The Spring project uses the existing PostgreSQL schema; it does not create or
-modify tables at startup. Configure a JDBC URL, database credentials, and Redis
-as needed:
+Spring initializes its currently used tables (`athletes`, `auth_sessions`, and
+`garmin_connections`) from `src/main/resources/schema.sql` at startup. The
+database must already exist and be reachable. Existing tables are not deleted
+or upgraded. On a new database, initialize the additional tables needed by
+Node.js using its `server/sql/schema.sql` as documented in the Node backend's
+README. For older databases, review the applicable Node.js schema migrations.
+Configure a JDBC URL, database credentials, and Redis as needed:
 
 ```bash
 export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/adaptive_running_coach
@@ -56,8 +62,8 @@ export REDIS_URL=redis://localhost:6379
 ```
 
 By default, the database URL above, the current OS username, an empty password,
-and the Redis URL above are used. See the Node.js backend's README for schema
-setup and migrations. Do not commit credentials.
+and the Redis URL above are used. The Node.js schema remains available during the
+backend migration. Do not commit credentials.
 
 ## Test
 
@@ -66,5 +72,5 @@ setup and migrations. Do not commit credentials.
 ```
 
 To additionally run the PostgreSQL/Redis integration test against the configured
-local services, use `GARMIN_INTEGRATION_TEST=true ./mvnw test`. It uses temporary
-database tables and temporary Redis keys, and mocks the Garmin API.
+local services, use `GARMIN_INTEGRATION_TEST=true ./mvnw test`. These tests use
+temporary database objects and Redis keys, and mock the Garmin API.
