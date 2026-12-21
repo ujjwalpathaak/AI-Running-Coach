@@ -1,7 +1,6 @@
 package com.runningcoach.interceptor;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
@@ -14,7 +13,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
@@ -22,7 +20,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import com.runningcoach.annotation.RequireSession;
 import com.runningcoach.model.AthleteSession;
-import com.runningcoach.service.GarminService;
+import com.runningcoach.service.AuthService;
+import com.runningcoach.service.SessionCookies;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,10 +29,10 @@ import tools.jackson.databind.json.JsonMapper;
 public class SessionAuthenticationInterceptor implements HandlerInterceptor {
 	public static final String ATHLETE_SESSION = "com.runningcoach.athleteSession";
 	private static final Logger log = LoggerFactory.getLogger(SessionAuthenticationInterceptor.class);
-	private final GarminService service;
+	private final AuthService service;
 	private final JsonMapper json;
 
-	public SessionAuthenticationInterceptor(GarminService service, JsonMapper json) {
+	public SessionAuthenticationInterceptor(AuthService service, JsonMapper json) {
 		this.service = service;
 		this.json = json;
 	}
@@ -54,10 +53,7 @@ public class SessionAuthenticationInterceptor implements HandlerInterceptor {
 			return false;
 		}
 		if (session.isEmpty()) {
-			ResponseCookie cookie = ResponseCookie.from("arc_session", "")
-					.path("/api").maxAge(Duration.ZERO).httpOnly(true).sameSite("Lax")
-					.secure(request.isSecure() || "production".equals(System.getenv("NODE_ENV"))).build();
-			response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+			response.addHeader(HttpHeaders.SET_COOKIE, SessionCookies.clear(request).toString());
 			String message = token == null || token.isEmpty()
 					? "Sign in is required." : "Your session has expired. Sign in again.";
 			writeError(response, HttpStatus.UNAUTHORIZED, Map.of("error", message, "code", "SESSION_REQUIRED"));
@@ -71,7 +67,7 @@ public class SessionAuthenticationInterceptor implements HandlerInterceptor {
 		Cookie[] cookies = request.getCookies();
 		if (cookies != null) {
 			for (Cookie cookie : cookies) {
-				if ("arc_session".equals(cookie.getName())) {
+				if (SessionCookies.NAME.equals(cookie.getName())) {
 					return cookie.getValue();
 				}
 			}

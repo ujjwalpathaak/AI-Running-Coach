@@ -24,7 +24,7 @@ class GarminConnectionServiceTests {
 	private final GarminApiClient client = mock(GarminApiClient.class);
 	private final CacheService cache = mock(CacheService.class);
 	private final UUID athleteId = UUID.randomUUID();
-	private final AthleteSession session = new AthleteSession(athleteId, "subject");
+	private final AthleteSession session = new AthleteSession(athleteId, "subject", "Runner");
 	private final String garminPrefix = "garmin:" + athleteId + ":";
 	private final String fitnessKey = "fitness-widget:" + SecretEncryptionService.hashToken("subject");
 	private GarminService service;

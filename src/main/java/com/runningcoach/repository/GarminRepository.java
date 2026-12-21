@@ -1,15 +1,11 @@
 package com.runningcoach.repository;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
-
-import com.runningcoach.model.AthleteSession;
 
 @Repository
 public class GarminRepository {
@@ -17,16 +13,6 @@ public class GarminRepository {
 
 	public GarminRepository(JdbcTemplate jdbc) {
 		this.jdbc = jdbc;
-	}
-
-	public Optional<AthleteSession> findAthleteForSession(String tokenHash) {
-		List<AthleteSession> sessions = jdbc.query("""
-				SELECT a.id, a.google_subject
-				FROM auth_sessions s JOIN athletes a ON a.id = s.athlete_id
-				WHERE s.token_hash = ? AND s.expires_at > NOW()
-				""", (row, index) -> new AthleteSession(
-						row.getObject("id", UUID.class), row.getString("google_subject")), tokenHash);
-		return sessions.stream().findFirst();
 	}
 
 	public boolean hasConnection(UUID athleteId) {

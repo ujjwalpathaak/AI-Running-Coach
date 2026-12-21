@@ -15,15 +15,15 @@ Node.js to Spring Boot.
 
 The application starts on http://localhost:8080 by default. Start the Node.js
 backend on port 4000 as well. The frontend routes `/api/health`,
-`/api/garmin/status`, and `/api/garmin/connection` to Spring Boot and all other
-API routes to Node.js.
+`/api/auth/session`, `/api/garmin/status`, and `/api/garmin/connection` to Spring
+Boot and all other API routes to Node.js.
 
 `GET /api/health` reports whether the Spring Boot application is running. It does
 not check Node.js or other dependencies.
 
 ## Garmin migration
 
-`GET /api/garmin/status` validates the existing Node.js session and returns
+`GET /api/garmin/status` validates the shared PostgreSQL session and returns
 `{"connected": true}` when the signed-in athlete has a saved Garmin key, or
 `{"connected": false}` otherwise. It checks PostgreSQL, not Redis or Garmin's
 live availability. Connecting and disconnecting Garmin are also implemented in
@@ -45,6 +45,22 @@ are not cleared by prefix when connecting or disconnecting.
 For development, Spring's Garmin endpoints allow credentialed requests from any
 origin. This is unsafe for production: restrict origins and restore CSRF
 protection before deploying. Node.js continues to use `CLIENT_ORIGINS`.
+
+## Google sign-in
+
+Spring handles `POST`, `GET`, and `DELETE /api/auth/session`. Set the same
+Google OAuth web client ID used by `VITE_GOOGLE_CLIENT_ID` in the frontend:
+
+```bash
+export GOOGLE_CLIENT_ID=your-web-client-id
+export CLIENT_ORIGINS=http://localhost:5173
+```
+
+`CLIENT_ORIGINS` is a comma-separated list of exact browser origins, matching
+the Node.js setting. Sign-in and sign-out reject missing or unlisted origins.
+Sessions use the shared PostgreSQL database and remain compatible with Node.js
+endpoints. Configure the Spring variables in its process environment; Node's
+`.env` file is not automatically loaded by Spring.
 
 Spring initializes its currently used tables (`athletes`, `auth_sessions`, and
 `garmin_connections`) from `src/main/resources/schema.sql` at startup. The

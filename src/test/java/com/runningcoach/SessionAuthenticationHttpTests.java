@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.runningcoach.annotation.RequireSession;
 import com.runningcoach.service.GarminService;
+import com.runningcoach.service.AuthService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,8 @@ class SessionAuthenticationHttpTests {
 	private int port;
 	@MockitoBean
 	private GarminService service;
+	@MockitoBean
+	private AuthService auth;
 
 	@Test
 	void protectsGarminRequestsButNotHealthOrPreflight() throws Exception {

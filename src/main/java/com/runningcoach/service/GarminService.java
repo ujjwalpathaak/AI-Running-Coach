@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoUnit;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -53,13 +52,6 @@ public class GarminService {
 		boolean removed = repository.deleteConnection(session.athleteId);
 		invalidateCache(session);
 		return removed;
-	}
-
-	public Optional<AthleteSession> authenticate(String token) {
-		if (token == null || token.isEmpty()) {
-			return Optional.empty();
-		}
-		return repository.findAthleteForSession(SecretEncryptionService.hashToken(token));
 	}
 
 	private void invalidateCache(AthleteSession session) {

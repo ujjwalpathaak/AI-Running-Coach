@@ -17,6 +17,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.service.GarminService;
+import com.runningcoach.service.AuthService;
 import com.runningcoach.service.GarminApiClient.GarminApiException;
 import com.runningcoach.service.SecretEncryptionService.MissingEncryptionKeyException;
 import com.runningcoach.service.GarminService.InvalidKeyException;
@@ -35,15 +36,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GarminConnectionControllerTests {
 	@MockitoBean
 	private GarminService connections;
+	@MockitoBean
+	private AuthService auth;
 	@Autowired
 	private WebApplicationContext context;
-	private final AthleteSession session = new AthleteSession(UUID.randomUUID(), "subject");
+	private final AthleteSession session = new AthleteSession(UUID.randomUUID(), "subject", "Runner");
 	private MockMvc mvc;
 
 	@BeforeEach
 	void setup() {
 		mvc = MockMvcBuilders.webAppContextSetup(context).build();
-		when(connections.authenticate("session")).thenReturn(Optional.of(session));
+		when(auth.authenticate("session")).thenReturn(Optional.of(session));
 	}
 
 	@Test
@@ -85,7 +88,7 @@ class GarminConnectionControllerTests {
 
 	@Test
 	void rejectsExpiredSession() throws Exception {
-		when(connections.authenticate("expired")).thenReturn(Optional.empty());
+		when(auth.authenticate("expired")).thenReturn(Optional.empty());
 		mvc.perform(delete("/api/garmin/connection").header("Origin", "http://localhost:5173")
 				.cookie(new Cookie("arc_session", "expired")))
 				.andExpect(status().isUnauthorized())
@@ -130,7 +133,7 @@ class GarminConnectionControllerTests {
 
 	@Test
 	void hidesAuthenticationDatabaseFailure() throws Exception {
-		when(connections.authenticate("session")).thenThrow(new CannotGetJdbcConnectionException("database details"));
+		when(auth.authenticate("session")).thenThrow(new CannotGetJdbcConnectionException("database details"));
 		mvc.perform(get("/api/garmin/status").cookie(new Cookie("arc_session", "session")))
 				.andExpect(status().isServiceUnavailable())
 				.andExpect(content().json("{\"error\":\"Something went wrong. Please try again.\"}", true));

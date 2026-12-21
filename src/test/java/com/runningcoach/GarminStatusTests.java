@@ -12,6 +12,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.runningcoach.controller.GarminController;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.repository.GarminRepository;
+import com.runningcoach.repository.AuthRepository;
+import com.runningcoach.service.AuthService;
+import com.runningcoach.service.GoogleIdentityVerifier;
 import com.runningcoach.service.GarminService;
 import com.runningcoach.service.SecretEncryptionService;
 import com.runningcoach.service.GarminApiClient;
@@ -32,15 +35,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class GarminStatusTests {
 	private GarminRepository repository;
+	private AuthRepository authRepository;
 	private MockMvc mvc;
 
 	@BeforeEach
 	void setup() {
 		repository = mock(GarminRepository.class);
+		authRepository = mock(AuthRepository.class);
 		GarminService service = new GarminService(repository, mock(SecretEncryptionService.class),
 				mock(GarminApiClient.class), mock(CacheService.class));
 		mvc = MockMvcBuilders.standaloneSetup(new GarminController(service))
-				.addInterceptors(new SessionAuthenticationInterceptor(service, new JsonMapper()))
+				.addInterceptors(new SessionAuthenticationInterceptor(
+						new AuthService(authRepository, mock(GoogleIdentityVerifier.class)), new JsonMapper()))
 				.build();
 	}
 
@@ -50,12 +56,12 @@ class GarminStatusTests {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("SESSION_REQUIRED"))
 				.andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("Max-Age=0")));
-		verify(repository, never()).findAthleteForSession(anyString());
+		verify(authRepository, never()).findSession(anyString());
 	}
 
 	@Test
 	void rejectsExpiredSession() throws Exception {
-		when(repository.findAthleteForSession(anyString())).thenReturn(Optional.empty());
+		when(authRepository.findSession(anyString())).thenReturn(Optional.empty());
 		mvc.perform(get("/api/garmin/status").cookie(new Cookie("arc_session", "expired")))
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.error").value("Your session has expired. Sign in again."));
@@ -64,8 +70,8 @@ class GarminStatusTests {
 	@Test
 	void returnsConnectedStatusForHashedSession() throws Exception {
 		UUID athleteId = UUID.randomUUID();
-		when(repository.findAthleteForSession("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
-				.thenReturn(Optional.of(new AthleteSession(athleteId, "subject")));
+		when(authRepository.findSession("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+				.thenReturn(Optional.of(new AthleteSession(athleteId, "subject", "Runner")));
 		when(repository.hasConnection(athleteId)).thenReturn(true);
 
 		mvc.perform(get("/api/garmin/status").cookie(new Cookie("arc_session", "abc")))
@@ -76,7 +82,7 @@ class GarminStatusTests {
 	@Test
 	void returnsDisconnectedWhenNoGarminKeyExists() throws Exception {
 		UUID athleteId = UUID.randomUUID();
-		when(repository.findAthleteForSession(anyString())).thenReturn(Optional.of(new AthleteSession(athleteId, "subject")));
+		when(authRepository.findSession(anyString())).thenReturn(Optional.of(new AthleteSession(athleteId, "subject", "Runner")));
 		when(repository.hasConnection(athleteId)).thenReturn(false);
 
 		mvc.perform(get("/api/garmin/status").cookie(new Cookie("arc_session", "abc")))
@@ -88,10 +94,10 @@ class GarminStatusTests {
 	void checksOnlyTheAuthenticatedAthletesConnection() throws Exception {
 		UUID connected = UUID.randomUUID();
 		UUID disconnected = UUID.randomUUID();
-		when(repository.findAthleteForSession("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
-				.thenReturn(Optional.of(new AthleteSession(connected, "first")));
-		when(repository.findAthleteForSession("cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"))
-				.thenReturn(Optional.of(new AthleteSession(disconnected, "second")));
+		when(authRepository.findSession("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+				.thenReturn(Optional.of(new AthleteSession(connected, "first", "Runner")));
+		when(authRepository.findSession("cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"))
+				.thenReturn(Optional.of(new AthleteSession(disconnected, "second", "Runner")));
 		when(repository.hasConnection(connected)).thenReturn(true);
 		when(repository.hasConnection(disconnected)).thenReturn(false);
 
