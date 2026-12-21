@@ -63,7 +63,7 @@ public class GarminService {
 	}
 
 	private void invalidateCache(AthleteSession session) {
-		cache.deleteByPrefix("garmin:" + session.athleteId + ":");
+		cache.delete("garmin:" + session.athleteId + ":");
 		cache.delete("fitness-widget:" + SecretEncryptionService.hashToken(session.googleSubject));
 	}
 

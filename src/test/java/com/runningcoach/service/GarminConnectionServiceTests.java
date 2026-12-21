@@ -43,7 +43,7 @@ class GarminConnectionServiceTests {
 		order.verify(encryption).encrypt("key");
 		order.verify(client).requestToken("key");
 		order.verify(repository).saveConnection(athleteId, "encrypted");
-		order.verify(cache).deleteByPrefix(garminPrefix);
+		order.verify(cache).delete(garminPrefix);
 		order.verify(cache).delete(fitnessKey);
 	}
 
@@ -53,7 +53,7 @@ class GarminConnectionServiceTests {
 		when(client.requestToken("key")).thenThrow(new GarminApiClient.GarminApiException(400, "rejected", null));
 		assertThrows(GarminApiClient.GarminApiException.class, () -> service.connect(session, "key"));
 		verify(repository, never()).saveConnection(athleteId, "encrypted");
-		verify(cache, never()).deleteByPrefix(garminPrefix);
+		verify(cache, never()).delete(garminPrefix);
 		verify(cache, never()).delete(fitnessKey);
 	}
 
@@ -61,7 +61,7 @@ class GarminConnectionServiceTests {
 	void disconnectsAndInvalidates() {
 		when(repository.deleteConnection(athleteId)).thenReturn(true);
 		assertTrue(service.disconnect(session));
-		verify(cache).deleteByPrefix(garminPrefix);
+		verify(cache).delete(garminPrefix);
 		verify(cache).delete(fitnessKey);
 	}
 

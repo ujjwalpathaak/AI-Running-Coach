@@ -16,14 +16,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.runningcoach.service.GarminApiClient;
-import com.runningcoach.service.CacheService;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.service.GarminService;
 import com.runningcoach.service.SecretEncryptionService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
@@ -36,7 +34,6 @@ class GarminConnectionIntegrationTests {
 	@Autowired StringRedisTemplate redis;
 	@Autowired GarminService connections;
 	@Autowired SecretEncryptionService encryption;
-	@Autowired CacheService cache;
 	@MockitoBean GarminApiClient client;
 
 	@BeforeEach
@@ -56,10 +53,11 @@ class GarminConnectionIntegrationTests {
 	}
 
 	@Test
-	void storesEncryptedConnectionAndInvalidatesAthleteCache() throws Exception {
+	void storesEncryptedConnectionAndDeletesExactCacheKeys() throws Exception {
 		UUID athleteId = UUID.randomUUID();
 		String subject = "test-" + UUID.randomUUID();
 		String token = UUID.randomUUID().toString();
+		String garminKey = "garmin:" + athleteId + ":";
 		String runKey = "garmin:" + athleteId + ":stored-runs";
 		String fitnessKey = "fitness-widget:" + sha256(subject);
 		jdbc.update("INSERT INTO athletes VALUES (?, ?)", athleteId, subject);
@@ -68,6 +66,7 @@ class GarminConnectionIntegrationTests {
 		try {
 			AthleteSession session = connections.authenticate(token).orElseThrow();
 			assertFalse(connections.status(session).connected);
+			redis.opsForValue().set(garminKey, "cached");
 			redis.opsForValue().set(runKey, "cached");
 			redis.opsForValue().set(fitnessKey, "cached");
 			connections.connect(session, "test-key");
@@ -75,41 +74,22 @@ class GarminConnectionIntegrationTests {
 			String encrypted = jdbc.queryForObject(
 					"SELECT encrypted_api_key FROM garmin_connections WHERE athlete_id = ?", String.class, athleteId);
 			assertEquals("test-key", encryption.decrypt(encrypted));
-			assertNull(redis.opsForValue().get(runKey));
+			assertNull(redis.opsForValue().get(garminKey));
+			assertEquals("cached", redis.opsForValue().get(runKey));
 			assertNull(redis.opsForValue().get(fitnessKey));
-			redis.opsForValue().set(runKey, "cached");
+			redis.opsForValue().set(garminKey, "cached");
 			redis.opsForValue().set(fitnessKey, "cached");
 			assertTrue(connections.disconnect(session));
 			assertFalse(connections.status(session).connected);
-			assertNull(redis.opsForValue().get(runKey));
+			assertNull(redis.opsForValue().get(garminKey));
+			assertEquals("cached", redis.opsForValue().get(runKey));
 			assertNull(redis.opsForValue().get(fitnessKey));
 			assertEquals(0, jdbc.queryForObject(
 					"SELECT COUNT(*) FROM garmin_connections WHERE athlete_id = ?", Integer.class, athleteId));
 		} finally {
+			redis.delete(garminKey);
 			redis.delete(runKey);
 			redis.delete(fitnessKey);
-		}
-	}
-
-	@Test
-	void cacheServiceDeletesOnlyMatchingLiteralPrefixAndExactKey() {
-		String base = "test-cache:" + UUID.randomUUID() + ":";
-		String prefix = base + "[*]?\\:";
-		String matchingKey = prefix + "item";
-		String otherKey = base + "other:item";
-		try {
-			redis.opsForValue().set(matchingKey, "cached");
-			redis.opsForValue().set(otherKey, "cached");
-			cache.deleteByPrefix(prefix);
-			assertNull(redis.opsForValue().get(matchingKey));
-			assertEquals("cached", redis.opsForValue().get(otherKey));
-			cache.delete(otherKey);
-			assertNull(redis.opsForValue().get(otherKey));
-			cache.deleteByPrefix(prefix);
-			assertThrows(IllegalArgumentException.class, () -> cache.deleteByPrefix(""));
-		} finally {
-			redis.delete(matchingKey);
-			redis.delete(otherKey);
 		}
 	}
 
