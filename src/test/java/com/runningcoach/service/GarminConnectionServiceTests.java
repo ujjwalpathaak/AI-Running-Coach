@@ -20,11 +20,13 @@ import static org.mockito.Mockito.when;
 
 class GarminConnectionServiceTests {
 	private final GarminRepository repository = mock(GarminRepository.class);
-	private final GarminSecretEncryption encryption = mock(GarminSecretEncryption.class);
+	private final SecretEncryptionService encryption = mock(SecretEncryptionService.class);
 	private final GarminApiClient client = mock(GarminApiClient.class);
-	private final GarminCacheInvalidator cache = mock(GarminCacheInvalidator.class);
+	private final CacheService cache = mock(CacheService.class);
 	private final UUID athleteId = UUID.randomUUID();
 	private final AthleteSession session = new AthleteSession(athleteId, "subject");
+	private final String garminPrefix = "garmin:" + athleteId + ":";
+	private final String fitnessKey = "fitness-widget:" + SecretEncryptionService.hashToken("subject");
 	private GarminService service;
 
 	@BeforeEach
@@ -41,7 +43,8 @@ class GarminConnectionServiceTests {
 		order.verify(encryption).encrypt("key");
 		order.verify(client).requestToken("key");
 		order.verify(repository).saveConnection(athleteId, "encrypted");
-		order.verify(cache).invalidate(athleteId, "subject");
+		order.verify(cache).deleteByPrefix(garminPrefix);
+		order.verify(cache).delete(fitnessKey);
 	}
 
 	@Test
@@ -50,18 +53,29 @@ class GarminConnectionServiceTests {
 		when(client.requestToken("key")).thenThrow(new GarminApiClient.GarminApiException(400, "rejected", null));
 		assertThrows(GarminApiClient.GarminApiException.class, () -> service.connect(session, "key"));
 		verify(repository, never()).saveConnection(athleteId, "encrypted");
-		verify(cache, never()).invalidate(athleteId, "subject");
+		verify(cache, never()).deleteByPrefix(garminPrefix);
+		verify(cache, never()).delete(fitnessKey);
 	}
 
 	@Test
 	void disconnectsAndInvalidates() {
 		when(repository.deleteConnection(athleteId)).thenReturn(true);
 		assertTrue(service.disconnect(session));
-		verify(cache).invalidate(athleteId, "subject");
+		verify(cache).deleteByPrefix(garminPrefix);
+		verify(cache).delete(fitnessKey);
 	}
 
 	@Test
 	void rejectsMissingKey() {
 		assertThrows(GarminService.InvalidKeyException.class, () -> service.connect(session, " "));
+	}
+
+	@Test
+	void acceptsKeyLongerThanPreviousLimit() {
+		String key = "a".repeat(4097);
+		when(encryption.encrypt(key)).thenReturn("encrypted");
+		when(repository.saveConnection(athleteId, "encrypted")).thenReturn(Instant.parse("2026-01-01T00:00:00Z"));
+		service.connect(session, key);
+		verify(client).requestToken(key);
 	}
 }

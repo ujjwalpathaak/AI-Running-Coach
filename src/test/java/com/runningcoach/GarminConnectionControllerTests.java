@@ -19,7 +19,7 @@ import com.runningcoach.filter.SessionAuthenticationFilter;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.service.GarminService;
 import com.runningcoach.service.GarminApiClient.GarminApiException;
-import com.runningcoach.service.GarminSecretEncryption.MissingEncryptionKeyException;
+import com.runningcoach.service.SecretEncryptionService.MissingEncryptionKeyException;
 import com.runningcoach.service.GarminService.InvalidKeyException;
 
 import static org.mockito.Mockito.when;

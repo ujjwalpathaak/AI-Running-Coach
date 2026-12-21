@@ -13,9 +13,9 @@ import com.runningcoach.controller.GarminController;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.repository.GarminRepository;
 import com.runningcoach.service.GarminService;
-import com.runningcoach.service.GarminSecretEncryption;
+import com.runningcoach.service.SecretEncryptionService;
 import com.runningcoach.service.GarminApiClient;
-import com.runningcoach.service.GarminCacheInvalidator;
+import com.runningcoach.service.CacheService;
 import com.runningcoach.filter.SessionAuthenticationFilter;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,8 +37,8 @@ class GarminStatusTests {
 	@BeforeEach
 	void setup() {
 		repository = mock(GarminRepository.class);
-		GarminService service = new GarminService(repository, mock(GarminSecretEncryption.class),
-				mock(GarminApiClient.class), mock(GarminCacheInvalidator.class));
+		GarminService service = new GarminService(repository, mock(SecretEncryptionService.class),
+				mock(GarminApiClient.class), mock(CacheService.class));
 		mvc = MockMvcBuilders.standaloneSetup(new GarminController(service))
 				.addFilters(new SessionAuthenticationFilter(service, new JsonMapper()))
 				.build();

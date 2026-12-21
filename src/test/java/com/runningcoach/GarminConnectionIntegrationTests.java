@@ -16,12 +16,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.runningcoach.service.GarminApiClient;
+import com.runningcoach.service.CacheService;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.service.GarminService;
-import com.runningcoach.service.GarminSecretEncryption;
+import com.runningcoach.service.SecretEncryptionService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
@@ -33,7 +35,8 @@ class GarminConnectionIntegrationTests {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired StringRedisTemplate redis;
 	@Autowired GarminService connections;
-	@Autowired GarminSecretEncryption encryption;
+	@Autowired SecretEncryptionService encryption;
+	@Autowired CacheService cache;
 	@MockitoBean GarminApiClient client;
 
 	@BeforeEach
@@ -74,13 +77,39 @@ class GarminConnectionIntegrationTests {
 			assertEquals("test-key", encryption.decrypt(encrypted));
 			assertNull(redis.opsForValue().get(runKey));
 			assertNull(redis.opsForValue().get(fitnessKey));
+			redis.opsForValue().set(runKey, "cached");
+			redis.opsForValue().set(fitnessKey, "cached");
 			assertTrue(connections.disconnect(session));
 			assertFalse(connections.status(session).connected);
+			assertNull(redis.opsForValue().get(runKey));
+			assertNull(redis.opsForValue().get(fitnessKey));
 			assertEquals(0, jdbc.queryForObject(
 					"SELECT COUNT(*) FROM garmin_connections WHERE athlete_id = ?", Integer.class, athleteId));
 		} finally {
 			redis.delete(runKey);
 			redis.delete(fitnessKey);
+		}
+	}
+
+	@Test
+	void cacheServiceDeletesOnlyMatchingLiteralPrefixAndExactKey() {
+		String base = "test-cache:" + UUID.randomUUID() + ":";
+		String prefix = base + "[*]?\\:";
+		String matchingKey = prefix + "item";
+		String otherKey = base + "other:item";
+		try {
+			redis.opsForValue().set(matchingKey, "cached");
+			redis.opsForValue().set(otherKey, "cached");
+			cache.deleteByPrefix(prefix);
+			assertNull(redis.opsForValue().get(matchingKey));
+			assertEquals("cached", redis.opsForValue().get(otherKey));
+			cache.delete(otherKey);
+			assertNull(redis.opsForValue().get(otherKey));
+			cache.deleteByPrefix(prefix);
+			assertThrows(IllegalArgumentException.class, () -> cache.deleteByPrefix(""));
+		} finally {
+			redis.delete(matchingKey);
+			redis.delete(otherKey);
 		}
 	}
 
