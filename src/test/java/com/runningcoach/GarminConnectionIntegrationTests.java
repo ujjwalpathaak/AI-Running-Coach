@@ -3,6 +3,7 @@ package com.runningcoach;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.servlet.http.Cookie;
@@ -28,7 +29,10 @@ import com.runningcoach.service.AuthService;
 import com.runningcoach.service.GoogleIdentityVerifier;
 import com.runningcoach.service.GoogleIdentityVerifier.GoogleIdentity;
 import com.runningcoach.service.SecretEncryptionService;
+import com.runningcoach.dto.garmin.GarminRunResponse;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -78,6 +82,56 @@ class GarminConnectionIntegrationTests {
 				 connected_at timestamptz NOT NULL DEFAULT NOW(), updated_at timestamptz NOT NULL DEFAULT NOW())
 				ON COMMIT DROP
 				""");
+		jdbc.execute("""
+				CREATE TEMP TABLE run_activities (
+				  id text PRIMARY KEY DEFAULT gen_random_uuid()::text, athlete_id uuid NOT NULL,
+				  external_activity_id text NOT NULL, name text NOT NULL, activity_type text NOT NULL,
+				  start_time timestamptz NOT NULL, distance_km numeric(8,3) NOT NULL, duration_sec integer NOT NULL,
+				  avg_pace_sec_per_km numeric(8,2), avg_hr smallint,
+				  UNIQUE (athlete_id, external_activity_id)
+				) ON COMMIT DROP
+				""");
+	}
+
+	@Test
+	void importsRunsOnceWithoutExposingOtherAthletes() throws Exception {
+		UUID athleteId = UUID.randomUUID();
+		UUID otherId = UUID.randomUUID();
+		String subject = "runs-" + UUID.randomUUID();
+		String token = UUID.randomUUID().toString();
+		String storedKey = "garmin:" + athleteId + ":stored-runs";
+		jdbc.update("INSERT INTO athletes (id, google_subject, name) VALUES (?, ?, ?)", athleteId, subject, "Runner");
+		jdbc.update("INSERT INTO athletes (id, google_subject, name) VALUES (?, ?, ?)", otherId, "other-" + subject, "Other");
+		jdbc.update("INSERT INTO auth_sessions VALUES (?, ?, NOW() + interval '1 day')", sha256(token), athleteId);
+		jdbc.update("INSERT INTO garmin_connections (athlete_id, encrypted_api_key) VALUES (?, ?)",
+				athleteId, encryption.encrypt("test-key"));
+		jdbc.update("""
+				INSERT INTO run_activities (athlete_id, external_activity_id, name, activity_type, start_time,
+				  distance_km, duration_sec) VALUES (?, '1', 'Other', 'running', NOW(), 5, 2000)
+				""", otherId);
+		jdbc.update("""
+				INSERT INTO run_activities (athlete_id, external_activity_id, name, activity_type, start_time,
+				  distance_km, duration_sec) VALUES (?, 'historical', 'Historical', 'running',
+				  '2025-01-01T10:00:00Z', 10, 4000)
+				""", athleteId);
+		when(client.getRuns(eq("test-key"), any(), any())).thenReturn(List.of(
+				new GarminRunResponse("1", "First", "2026-01-01T10:00:00.000Z", 5, 2000, 400.0, 160, "running"),
+				new GarminRunResponse("2", "Second", "2026-01-02T10:00:00.000Z", 5, 1800, 360.0, 140, "treadmill")));
+		try {
+			redis.opsForValue().set(storedKey, "cached");
+			Cookie cookie = new Cookie("arc_session", token);
+			mvc.perform(get("/api/garmin/runs").cookie(cookie)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.configured").value(true)).andExpect(jsonPath("$.runs.length()").value(3))
+					.andExpect(jsonPath("$.runs[0].id").value("2"))
+					.andExpect(jsonPath("$.runs[0].avgPaceSecPerKm").value(360));
+			mvc.perform(get("/api/garmin/runs").cookie(cookie)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.runs.length()").value(3));
+			assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM run_activities WHERE athlete_id = ?",
+					Integer.class, athleteId));
+			assertNull(redis.opsForValue().get(storedKey));
+		} finally {
+			redis.delete(storedKey);
+		}
 	}
 
 	@Test

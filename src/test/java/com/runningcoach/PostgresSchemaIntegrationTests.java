@@ -41,7 +41,11 @@ class PostgresSchemaIntegrationTests {
 				WHERE table_schema = ? AND table_type = 'BASE TABLE'
 				ORDER BY table_name
 				""", String.class, schema);
-		assertEquals(List.of("athletes", "auth_sessions", "garmin_connections"), tables);
+		assertEquals(List.of("athletes", "auth_sessions", "garmin_connections", "run_activities"), tables);
+		assertEquals(0, jdbc.queryForObject("""
+				SELECT COUNT(*) FROM information_schema.columns
+				WHERE table_schema = ? AND table_name = 'run_activities' AND column_name = 'source'
+				""", Integer.class, schema));
 
 		jdbc.update("INSERT INTO athletes (google_subject, name) VALUES (?, ?)", "test-subject", "Test");
 		startWithSchema(testDataSource);

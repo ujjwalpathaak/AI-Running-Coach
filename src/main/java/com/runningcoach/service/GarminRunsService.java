@@ -1,0 +1,82 @@
+package com.runningcoach.service;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import com.runningcoach.dto.garmin.GarminRunResponse;
+import com.runningcoach.dto.garmin.GarminRunsResponse;
+import com.runningcoach.model.AthleteSession;
+import com.runningcoach.repository.GarminRepository;
+import com.runningcoach.repository.GarminRunRepository;
+import com.runningcoach.service.GarminApiClient.GarminApiException;
+
+@Service
+public class GarminRunsService {
+	private static final Logger log = LoggerFactory.getLogger(GarminRunsService.class);
+	private final GarminRepository connections;
+	private final GarminRunRepository runs;
+	private final SecretEncryptionService encryption;
+	private final GarminApiClient client;
+	private final CacheService cache;
+
+	public GarminRunsService(GarminRepository connections, GarminRunRepository runs,
+			SecretEncryptionService encryption, GarminApiClient client, CacheService cache) {
+		this.connections = connections;
+		this.runs = runs;
+		this.encryption = encryption;
+		this.client = client;
+		this.cache = cache;
+	}
+
+	public GarminRunsResponse list(AthleteSession session, LocalDate startDate, LocalDate endDate, Integer limit) {
+		List<GarminRunResponse> stored = supportedRuns(runs.list(session.athleteId));
+		Optional<String> encrypted = connections.findEncryptedKey(session.athleteId);
+		String syncError = null;
+		if (encrypted.isPresent()) {
+			String key;
+			try {
+				key = encryption.decrypt(encrypted.get());
+			} catch (IllegalArgumentException | IllegalStateException ex) {
+				log.error("Could not read the Garmin connection for athlete {}", session.athleteId, ex);
+				return response(true, stored, "Could not sync Garmin activities. Please try again.",
+						startDate, endDate, limit);
+			}
+			try {
+				LocalDate today = LocalDate.now(ZoneOffset.UTC);
+				LocalDate syncStart = stored.isEmpty() ? today.minusDays(90)
+						: Instant.parse(stored.getFirst().startTime).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1);
+				List<GarminRunResponse> fetched = client.getRuns(key, syncStart, today);
+				runs.save(session.athleteId, fetched);
+				if (!fetched.isEmpty()) {
+					cache.delete("garmin:" + session.athleteId + ":stored-runs");
+				}
+				stored = supportedRuns(runs.list(session.athleteId));
+			} catch (GarminApiException ex) {
+				log.warn("Garmin activity sync failed for athlete {}: {}", session.athleteId, ex.getMessage());
+				syncError = "Could not sync Garmin activities. Please try again.";
+			}
+		}
+		return response(encrypted.isPresent(), stored, syncError, startDate, endDate, limit);
+	}
+
+	private static List<GarminRunResponse> supportedRuns(List<GarminRunResponse> runs) {
+		return runs.stream().filter(run -> GarminApiClient.isSupportedRunType(run.activityType)).toList();
+	}
+
+	private GarminRunsResponse response(boolean configured, List<GarminRunResponse> stored, String syncError,
+			LocalDate startDate, LocalDate endDate, Integer limit) {
+		List<GarminRunResponse> filtered = stored.stream()
+				.filter(run -> startDate == null || !LocalDate.parse(run.startTime.substring(0, 10)).isBefore(startDate))
+				.filter(run -> endDate == null || !LocalDate.parse(run.startTime.substring(0, 10)).isAfter(endDate))
+				.limit(limit == null ? Long.MAX_VALUE : limit)
+				.toList();
+		return new GarminRunsResponse(configured, filtered, syncError);
+	}
+}

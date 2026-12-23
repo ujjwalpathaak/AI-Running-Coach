@@ -1,5 +1,9 @@
 package com.runningcoach.service;
 
+import java.time.LocalDate;
+import java.util.List;
+import java.util.stream.IntStream;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -7,6 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+
+import com.runningcoach.dto.garmin.GarminRunResponse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -59,5 +65,83 @@ class GarminApiClientTests {
 		GarminApiClient.GarminApiException ex =
 				assertThrows(GarminApiClient.GarminApiException.class, () -> client.requestToken("key"));
 		assertEquals(502, ex.status());
+	}
+
+	@Test
+	void fetchesAllPagesAndMapsRunningActivities() {
+		server.expect(requestTo(TOKEN_URL)).andRespond(withSuccess("token", MediaType.TEXT_PLAIN));
+		String firstPage = IntStream.range(0, 50)
+				.mapToObj(id -> activity(id, "running", 5000, 1800))
+				.collect(java.util.stream.Collectors.joining(",", "[", "]"));
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=0&activityType=running"))
+				.andExpect(header("Authorization", "Bearer token"))
+				.andRespond(withSuccess(firstPage, MediaType.APPLICATION_JSON));
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=50&activityType=running"))
+				.andRespond(withSuccess("{\"activities\":[" + activity(51, "cycling", 10000, 2000)
+						+ "," + activity(52, "treadmill_running", 10000, 3600) + "]}", MediaType.APPLICATION_JSON));
+		List<GarminRunResponse> runs = client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02"));
+		assertEquals(51, runs.size());
+		GarminRunResponse run = runs.getLast();
+		assertEquals("52", run.id);
+		assertEquals("2026-01-01T10:00:00.000Z", run.startTime);
+		assertEquals(10, run.distanceKm);
+		assertEquals(360.0, run.avgPaceSecPerKm);
+		assertEquals(145, run.avgHr);
+		server.verify();
+	}
+
+	@Test
+	void rejectsRepeatedPagesInsteadOfLoopingForever() {
+		server.expect(requestTo(TOKEN_URL)).andRespond(withSuccess("token", MediaType.TEXT_PLAIN));
+		String page = IntStream.range(0, 50).mapToObj(id -> activity(id, "running", 5000, 1800))
+				.collect(java.util.stream.Collectors.joining(",", "[", "]"));
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=0&activityType=running"))
+				.andRespond(withSuccess(page, MediaType.APPLICATION_JSON));
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=50&activityType=running"))
+				.andRespond(withSuccess(page.replace("Workout", "Updated workout"), MediaType.APPLICATION_JSON));
+		assertThrows(GarminApiClient.GarminApiException.class,
+				() -> client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02")));
+		server.verify();
+	}
+
+	@Test
+	void skipsMalformedRunsWithoutInventingData() {
+		server.expect(requestTo(TOKEN_URL)).andRespond(withSuccess("token", MediaType.TEXT_PLAIN));
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=0&activityType=running"))
+				.andRespond(withSuccess("[{\"activityType\":\"running\",\"distance\":5000,\"duration\":1800},"
+						+ activity(2, "running", 5000, 1800) + "]", MediaType.APPLICATION_JSON));
+		List<GarminRunResponse> runs = client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02"));
+		assertEquals(1, runs.size());
+		assertEquals("2", runs.getFirst().id);
+	}
+
+	@Test
+	void onlyKeepsRunningAndTreadmillTypesEvenWhenNamesSuggestRunning() {
+		server.expect(requestTo(TOKEN_URL)).andRespond(withSuccess("token", MediaType.TEXT_PLAIN));
+		String body = "[" + activity(1, "running", 5000, 1800)
+				+ "," + activity(2, "treadmill_running", 5000, 1800)
+				+ "," + activity(3, "indoor_running", 5000, 1800)
+				+ "," + activity(4, "treadmill", 5000, 1800)
+				+ "," + activity(5, "trail_running", 5000, 1800)
+				+ "," + activity(6, "cycling", 5000, 1800).replace("Workout", "Run training")
+				+ "," + activity(7, "unknown", 5000, 1800)
+				+ ",{\"activityName\":\"Run\",\"distance\":5000,\"duration\":1800}]";
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=0&activityType=running"))
+				.andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+		List<GarminRunResponse> runs = client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02"));
+		assertEquals(List.of("1", "2", "3", "4"), runs.stream().map(run -> run.id).toList());
+		server.verify();
+	}
+
+	private static String activity(int id, String type, int distance, int duration) {
+		return "{\"activityId\":" + id + ",\"activityName\":\"Workout\",\"activityType\":{\"typeKey\":\""
+				+ type + "\"},\"startTimeGMT\":\"2026-01-01T10:00:00Z\",\"distance\":" + distance
+				+ ",\"duration\":" + duration + ",\"averageHR\":145}";
 	}
 }

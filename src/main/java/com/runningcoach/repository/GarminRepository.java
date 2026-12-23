@@ -2,6 +2,7 @@ package com.runningcoach.repository;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,6 +20,11 @@ public class GarminRepository {
 		return Objects.requireNonNull(jdbc.queryForObject("""
 				SELECT EXISTS (SELECT 1 FROM garmin_connections WHERE athlete_id = ?)
 				""", Boolean.class, athleteId), "Connection query returned no result");
+	}
+
+	public Optional<String> findEncryptedKey(UUID athleteId) {
+		return jdbc.query("SELECT encrypted_api_key FROM garmin_connections WHERE athlete_id = ?",
+				(row, index) -> row.getString("encrypted_api_key"), athleteId).stream().findFirst();
 	}
 
 	public Instant saveConnection(UUID athleteId, String encryptedApiKey) {

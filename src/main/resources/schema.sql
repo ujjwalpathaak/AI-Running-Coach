@@ -23,3 +23,19 @@ CREATE TABLE IF NOT EXISTS garmin_connections (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS run_activities (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  external_activity_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  activity_type TEXT NOT NULL DEFAULT 'running',
+  start_time TIMESTAMPTZ NOT NULL,
+  distance_km NUMERIC(8, 3) NOT NULL CHECK (distance_km > 0),
+  duration_sec INTEGER NOT NULL CHECK (duration_sec > 0),
+  avg_pace_sec_per_km NUMERIC(8, 2),
+  avg_hr SMALLINT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (athlete_id, external_activity_id)
+);
+

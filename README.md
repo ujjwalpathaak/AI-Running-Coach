@@ -15,8 +15,8 @@ Node.js to Spring Boot.
 
 The application starts on http://localhost:8080 by default. Start the Node.js
 backend on port 4000 as well. The frontend routes `/api/health`,
-`/api/auth/session`, `/api/garmin/status`, and `/api/garmin/connection` to Spring
-Boot and all other API routes to Node.js.
+`/api/auth/session`, `/api/garmin/status`, `/api/garmin/connection`, and the
+exact `/api/garmin/runs` path to Spring Boot; other API routes use Node.js.
 
 `GET /api/health` reports whether the Spring Boot application is running. It does
 not check Node.js or other dependencies.
@@ -26,8 +26,13 @@ not check Node.js or other dependencies.
 `GET /api/garmin/status` validates the shared PostgreSQL session and returns
 `{"connected": true}` when the signed-in athlete has a saved Garmin key, or
 `{"connected": false}` otherwise. It checks PostgreSQL, not Redis or Garmin's
-live availability. Connecting and disconnecting Garmin are also implemented in
-Spring Boot. Run syncing, run details, and cache operations still use Node.js.
+live availability. Connecting, disconnecting, and listing/syncing Garmin runs are
+implemented in Spring Boot. The runs endpoint accepts optional `startDate`,
+`endDate` (YYYY-MM-DD), and `limit` filters. It retains saved runs when Garmin
+is disconnected or a sync fails, and reports sync failures in `syncError`.
+It requests Garmin's running category and shows running and treadmill
+activities; previously saved activities of other types remain stored but hidden.
+Run details and cache operations still use Node.js.
 Garmin endpoints use `@RequireSession`; `/api/health` remains public. The session
 interceptor supplies the authenticated athlete to annotated endpoints. New
 endpoints must also use `@RequireSession` when they require authentication.
@@ -37,7 +42,7 @@ Spring verifies the Garmin key and stores it using the same AES-256-GCM format
 as Node.js. Configure the same `GARMIN_KEY_ENCRYPTION_KEY` for both applications.
 The shared `SecretEncryptionService` can also encrypt other application secrets;
 it currently uses the same `GARMIN_KEY_ENCRYPTION_KEY` configuration.
-Redis must be available to connect or disconnect,
+Redis must be available to connect, disconnect, or sync fetched runs,
 so shared caches can be invalidated; otherwise the operation returns HTTP 503.
 `CacheService` provides reusable deletion of exact Redis keys. Garmin run keys
 are not cleared by prefix when connecting or disconnecting.
@@ -62,12 +67,16 @@ Sessions use the shared PostgreSQL database and remain compatible with Node.js
 endpoints. Configure the Spring variables in its process environment; Node's
 `.env` file is not automatically loaded by Spring.
 
-Spring initializes its currently used tables (`athletes`, `auth_sessions`, and
-`garmin_connections`) from `src/main/resources/schema.sql` at startup. The
+Spring initializes its currently used authentication, connection, run, and
+fitness-summary tables from `src/main/resources/schema.sql` at startup. The
 database must already exist and be reachable. Existing tables are not deleted
-or upgraded. On a new database, initialize the additional tables needed by
-Node.js using its `server/sql/schema.sql` as documented in the Node backend's
-README. For older databases, review the applicable Node.js schema migrations.
+or upgraded. An existing `run_activities` table from the earlier schema must be
+updated or recreated before using the runs endpoint; it still has `source` and
+the old uniqueness constraint. Legacy Node.js endpoints that query this table
+still expect `source` and are incompatible with the new schema. On a new
+database, initialize the additional tables needed by Node.js using its
+`server/sql/schema.sql` as documented in the Node backend's README. For older
+databases, review the applicable Node.js schema migrations.
 Configure a JDBC URL, database credentials, and Redis as needed:
 
 ```bash
