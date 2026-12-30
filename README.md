@@ -113,6 +113,8 @@ stage, replace `extends UnimplementedStrategy<...>` with the stage interface.
 | Resync | First dashboard load on or after Monday, once per week after the creation week | `POST /api/engine/plan/sync` |
 | Completion | First dashboard load from the day before the race, once | `POST /api/engine/plan/sync` |
 
+All dates and triggers use UTC, so a new day or week starts at 00:00 UTC.
+
 `POST /api/engine/plan/end` ends the current plan. A goal requires a saved
 fitness profile. An athlete has one active plan, and it keeps the strategy
 selections made when it was created; the fitness profile uses current settings.

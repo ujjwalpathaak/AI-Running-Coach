@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
@@ -153,7 +153,7 @@ public class GarminApiClient {
 		if (name == null) name = "Untitled activity";
 
 		String id = text(first(raw, "activityId", "activityIdEncoded"));
-		String date = text(first(raw, "startTimeLocal", "startTimeGMT", "beginTimestamp"));
+		String date = text(first(raw, "startTimeGMT", "startTimeLocal", "beginTimestamp"));
 		Double meters = number(first(raw, "distance", "distanceInMeters"));
 		Double seconds = number(first(raw, "duration", "elapsedDuration"));
 		Double heartRate = number(first(raw, "averageHR", "avgHR"));
@@ -214,7 +214,7 @@ public class GarminApiClient {
 				return OffsetDateTime.parse(value).toInstant();
 			} catch (DateTimeParseException ignored) {
 				try {
-					return LocalDateTime.parse(value.replace(' ', 'T')).atZone(ZoneId.systemDefault()).toInstant();
+					return LocalDateTime.parse(value.replace(' ', 'T')).toInstant(ZoneOffset.UTC);
 				} catch (DateTimeParseException invalid) {
 					return null;
 				}

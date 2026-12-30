@@ -3,7 +3,7 @@ package com.runningcoach.engine;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.UUID;
@@ -56,7 +56,7 @@ public class EngineOrchestrator {
 		SyncedRuns synced = syncRuns(session);
 		Outcome<FitnessProfile> outcome = strategy(FitnessProfileStrategy.class, EngineStage.FITNESS_PROFILE,
 				settings.snapshot(session.athleteId))
-				.execute(new FitnessProfileInput(synced.runs(), LocalDate.now()));
+				.execute(new FitnessProfileInput(synced.runs(), LocalDate.now(ZoneOffset.UTC)));
 		if (outcome.error() == null) {
 			repository.saveProfile(session.athleteId, outcome.value());
 		} else {
@@ -67,7 +67,7 @@ public class EngineOrchestrator {
 
 	/** Trigger: a new goal. An accepted goal goes straight on to the initial plan. */
 	public SavedPlan createPlan(UUID athleteId, Goal goal) {
-		LocalDate today = LocalDate.now();
+		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		SavedPlan previous = repository.findPlan(athleteId).orElse(null);
 		if (previous != null && !previous.goal().raceDate().isBefore(today)) {
 			throw new PlanRejectedException("You already have an active plan.");
@@ -96,7 +96,7 @@ public class EngineOrchestrator {
 		SavedPlan plan = repository.findPlan(session.athleteId).orElse(null);
 		if (plan == null) return new PlanSync(null, null, null);
 
-		LocalDate today = LocalDate.now();
+		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		LocalDate assessmentDay = plan.goal().raceDate().minusDays(1);
 		String resyncError = null;
 		String completionError = null;
@@ -169,12 +169,12 @@ public class EngineOrchestrator {
 	}
 
 	private static List<Run> since(List<Run> runs, SavedPlan plan) {
-		Instant start = startDate(plan).atStartOfDay(ZoneId.systemDefault()).toInstant();
+		Instant start = startDate(plan).atStartOfDay(ZoneOffset.UTC).toInstant();
 		return runs.stream().filter(run -> !run.startTime().isBefore(start)).toList();
 	}
 
 	private static LocalDate startDate(SavedPlan plan) {
-		return LocalDate.ofInstant(plan.createdAt(), ZoneId.systemDefault());
+		return LocalDate.ofInstant(plan.createdAt(), ZoneOffset.UTC);
 	}
 
 	private <S extends EngineStrategy<?, ?>> S strategy(Class<S> type, EngineStage stage, StrategySelection selection) {

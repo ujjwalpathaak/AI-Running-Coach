@@ -2,6 +2,7 @@ package com.runningcoach;
 
 import java.sql.Connection;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -113,7 +114,7 @@ class TrainingFlowIntegrationTests {
 		send("/api/engine/plan/sync", "").andExpect(status().isOk());
 		assertEquals(1, count("engine_plan_resyncs"));
 
-		jdbc.update("UPDATE engine_plans SET race_date = ?", LocalDate.now().plusDays(1));
+		jdbc.update("UPDATE engine_plans SET race_date = ?", LocalDate.now(ZoneOffset.UTC).plusDays(1));
 		send("/api/engine/plan/sync", "").andExpect(jsonPath("$.plan.completion.assessment.summary").value("Done"))
 				.andExpect(jsonPath("$.plan.completion.startingProfile.currentPaceSecPerKm").value(360));
 
@@ -143,7 +144,7 @@ class TrainingFlowIntegrationTests {
 	private static String goal(String title, int days) {
 		return """
 				{"title":"%s","raceDistanceKm":10,"targetTimeSec":3000,"raceDate":"%s","runningDaysPerWeek":3}
-				""".formatted(title, LocalDate.now().plusDays(days));
+				""".formatted(title, LocalDate.now(ZoneOffset.UTC).plusDays(days));
 	}
 
 	private int count(String table) {
@@ -151,7 +152,7 @@ class TrainingFlowIntegrationTests {
 	}
 
 	private static PlanSchedule schedule(String focus) {
-		LocalDate today = LocalDate.now();
+		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		return new PlanSchedule(List.of(
 				new PlanSchedule.Week(1, today, focus, List.of(
 						new PlanSchedule.Session(today, "LONG", "Long", "Steady", 12.5, 360),
