@@ -30,6 +30,79 @@ CREATE TABLE IF NOT EXISTS engine_strategy_settings (
   PRIMARY KEY (athlete_id, stage)
 );
 
+CREATE TABLE IF NOT EXISTS engine_fitness_profiles (
+  athlete_id UUID PRIMARY KEY REFERENCES athletes(id) ON DELETE CASCADE,
+  current_pace_sec_per_km INTEGER NOT NULL,
+  longest_run_km DOUBLE PRECISION NOT NULL,
+  typical_session_km DOUBLE PRECISION NOT NULL,
+  source_run_ids TEXT[] NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS engine_fitness_race_timings (
+  athlete_id UUID NOT NULL REFERENCES engine_fitness_profiles(athlete_id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  statistic TEXT NOT NULL CHECK (statistic IN ('MEDIAN', 'BEST')),
+  distance_km DOUBLE PRECISION NOT NULL,
+  time_sec INTEGER NOT NULL,
+  pace_sec_per_km INTEGER NOT NULL,
+  avg_hr SMALLINT,
+  PRIMARY KEY (athlete_id, label, statistic)
+);
+
+CREATE TABLE IF NOT EXISTS engine_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  race_distance_km DOUBLE PRECISION NOT NULL,
+  target_time_sec INTEGER NOT NULL,
+  race_date DATE NOT NULL,
+  running_days_per_week SMALLINT NOT NULL,
+  target_pace_sec_per_km INTEGER NOT NULL,
+  distance_gap_km DOUBLE PRECISION NOT NULL,
+  pace_gap_sec_per_km INTEGER NOT NULL,
+  weeks_available INTEGER NOT NULL,
+  starting_profile JSONB NOT NULL,
+  strategies JSONB NOT NULL,
+  completion JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ended_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS engine_plans_one_open_per_athlete_idx
+  ON engine_plans (athlete_id) WHERE ended_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS engine_plan_weeks (
+  plan_id UUID NOT NULL REFERENCES engine_plans(id) ON DELETE CASCADE,
+  week_number INTEGER NOT NULL,
+  start_date DATE NOT NULL,
+  focus TEXT NOT NULL,
+  PRIMARY KEY (plan_id, week_number)
+);
+
+CREATE TABLE IF NOT EXISTS engine_plan_sessions (
+  plan_id UUID NOT NULL,
+  week_number INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  session_date DATE NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  distance_km DOUBLE PRECISION,
+  target_pace_sec_per_km INTEGER,
+  PRIMARY KEY (plan_id, week_number, position),
+  FOREIGN KEY (plan_id, week_number) REFERENCES engine_plan_weeks(plan_id, week_number) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS engine_plan_resyncs (
+  plan_id UUID NOT NULL REFERENCES engine_plans(id) ON DELETE CASCADE,
+  week_start DATE NOT NULL,
+  -- Resync history is not designed yet.
+  placeholder TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (plan_id, week_start)
+);
+
 CREATE TABLE IF NOT EXISTS run_activities (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,

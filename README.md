@@ -15,8 +15,8 @@ Node.js to Spring Boot.
 
 The application starts on http://localhost:8080 by default. Start the Node.js
 backend on port 4000 as well. The frontend routes `/api/health`,
-`/api/auth/session`, `/api/garmin/status`, `/api/garmin/connection`, and the
-exact `/api/garmin/runs` and `/api/engine/settings` paths to Spring Boot;
+`/api/auth/session`, `/api/garmin/status`, `/api/garmin/connection`, the
+exact `/api/garmin/runs` path, and `/api/engine/*` to Spring Boot;
 other API routes use Node.js.
 
 `GET /api/health` reports whether the Spring Boot application is running. It does
@@ -68,8 +68,8 @@ Sessions use the shared PostgreSQL database and remain compatible with Node.js
 endpoints. Configure the Spring variables in its process environment; Node's
 `.env` file is not automatically loaded by Spring.
 
-Spring initializes its currently used authentication, connection, run, and
-strategy-settings tables from `src/main/resources/schema.sql` at startup. The
+Spring initializes its currently used authentication, connection, run,
+strategy-settings, and training engine tables from `src/main/resources/schema.sql` at startup. The
 database must already exist and be reachable. Existing tables are not deleted
 or upgraded. An existing `run_activities` table from the earlier schema must be
 updated or recreated before using the runs endpoint; it still has `source` and
@@ -91,19 +91,38 @@ By default, the database URL above, the current OS username, an empty password,
 and the Redis URL above are used. The Node.js schema remains available during the
 backend migration. Do not commit credentials.
 
-## Training engine skeleton
+## Training engine
 
 The `com.runningcoach.engine` package separates fitness profile, goal
 feasibility, initial plan, resync, and completion strategies. Spring discovers
-strategy implementations by their stage and ID. `Standard Plan` and
-`Alternative Plan` are placeholders for initial-plan strategies; none of the
-strategies contains training logic yet, and executing one fails explicitly.
+strategy implementations by their stage and ID. Each stage interface declares
+its input and output types; `EngineOrchestrator` gathers the input, runs the
+selected strategy, and saves the result. All calculations and accept/reject
+rules belong in the strategies.
 
-The settings page stores per-athlete preferences for the future Spring engine.
-They do not change the existing Node.js plan engine or existing plans. When
-Spring plan creation is implemented, it must persist the result of
-`StrategySettingsService.snapshot` with each new plan and pass that snapshot
-to the orchestrator; the placeholder does not yet create or store plans.
+The current strategies are placeholders without training logic. Running one
+returns HTTP 501, so no profile or plan can be created yet. To implement a
+stage, replace `extends UnimplementedStrategy<...>` with the stage interface.
+`Outcome.rejected` messages are shown to the user.
+
+| Stage | Trigger | Endpoint |
+| --- | --- | --- |
+| Fitness profile | First dashboard load of the day, or "Update profile" | `POST /api/engine/fitness-profile` (`GET` reads the saved profile) |
+| Goal feasibility | New goal submitted | `POST /api/engine/goals` |
+| Initial plan | Goal accepted | Same request |
+| Resync | First dashboard load on or after Monday, once per week after the creation week | `POST /api/engine/plan/sync` |
+| Completion | First dashboard load from the day before the race, once | `POST /api/engine/plan/sync` |
+
+`POST /api/engine/plan/end` ends the current plan. A goal requires a saved
+fitness profile. An athlete has one active plan, and it keeps the strategy
+selections made when it was created; the fitness profile uses current settings.
+Resync and completion first sync Garmin. A failed resync is not recorded, so
+the next load retries it.
+
+Data is stored in `engine_fitness_profiles`, `engine_plans`, and
+`engine_plan_resyncs`; the last holds each week's changes and the schedule
+before and after. These plans are separate from Node.js plans, which the
+dashboard no longer shows.
 
 ## Test
 

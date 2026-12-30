@@ -39,7 +39,7 @@ public class WebConfig implements WebMvcConfigurer {
 		registry.addMapping("/api/engine/**")
 				.allowedOrigins(authOrigin.allowedOrigins())
 				.allowCredentials(true)
-				.allowedMethods("GET", "HEAD", "PUT")
+				.allowedMethods("GET", "HEAD", "POST", "PUT")
 				.allowedHeaders("*");
 	}
 }
