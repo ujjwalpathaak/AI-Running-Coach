@@ -1,9 +1,9 @@
 package com.runningcoach.engine;
 
-public interface EngineStrategy {
+public interface EngineStrategy<I, O> {
 	EngineStage stage();
 	String id();
 	String name();
 	boolean implemented();
-	void execute();
+	O execute(I input);
 }

@@ -1,13 +1,13 @@
 package com.runningcoach.engine;
 
-public abstract class UnimplementedStrategy implements EngineStrategy {
+public abstract class UnimplementedStrategy<I, O> implements EngineStrategy<I, O> {
 	@Override
 	public boolean implemented() {
 		return false;
 	}
 
 	@Override
-	public void execute() {
-		throw new UnsupportedOperationException(name() + " is not implemented.");
+	public O execute(I input) {
+		throw new StrategyNotImplementedException(name() + " is not implemented.");
 	}
 }

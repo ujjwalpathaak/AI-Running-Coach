@@ -119,9 +119,11 @@ selections made when it was created; the fitness profile uses current settings.
 Resync and completion first sync Garmin. A failed resync is not recorded, so
 the next load retries it.
 
-Data is stored in `engine_fitness_profiles`, `engine_plans`, and
-`engine_plan_resyncs`; the last holds each week's changes and the schedule
-before and after. These plans are separate from Node.js plans, which the
+Data is stored in `engine_fitness_profiles` (with one row per race timing in
+`engine_fitness_race_timings`), `engine_plans` (with its schedule in
+`engine_plan_weeks` and `engine_plan_sessions`), and
+`engine_plan_resyncs`, which only records the weeks already resynced; resync
+history is not designed yet. These plans are separate from Node.js plans, which the
 dashboard no longer shows.
 
 ## Test

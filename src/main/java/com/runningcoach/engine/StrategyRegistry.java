@@ -10,13 +10,13 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class StrategyRegistry {
-	private final Map<EngineStage, Map<String, EngineStrategy>> strategies = new EnumMap<>(EngineStage.class);
+	private final Map<EngineStage, Map<String, EngineStrategy<?, ?>>> strategies = new EnumMap<>(EngineStage.class);
 
-	public StrategyRegistry(List<EngineStrategy> available) {
+	public StrategyRegistry(List<EngineStrategy<?, ?>> available) {
 		for (EngineStage stage : EngineStage.values()) {
 			strategies.put(stage, new LinkedHashMap<>());
 		}
-		for (EngineStrategy strategy : available) {
+		for (EngineStrategy<?, ?> strategy : available) {
 			if (strategy.id() == null || strategy.id().isBlank() || strategy.name() == null || strategy.name().isBlank()) {
 				throw new IllegalStateException("Strategy ID and name are required.");
 			}
@@ -31,12 +31,12 @@ public class StrategyRegistry {
 		}
 	}
 
-	public List<EngineStrategy> options(EngineStage stage) {
+	public List<EngineStrategy<?, ?>> options(EngineStage stage) {
 		return new ArrayList<>(strategies.get(stage).values());
 	}
 
-	public EngineStrategy require(EngineStage stage, String id) {
-		EngineStrategy strategy = strategies.get(stage).get(id);
+	public EngineStrategy<?, ?> require(EngineStage stage, String id) {
+		EngineStrategy<?, ?> strategy = strategies.get(stage).get(id);
 		if (strategy == null) throw new IllegalArgumentException("Invalid strategy for " + stage);
 		return strategy;
 	}
