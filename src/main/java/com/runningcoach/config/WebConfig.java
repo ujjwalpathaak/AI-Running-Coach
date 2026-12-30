@@ -20,7 +20,7 @@ public class WebConfig implements WebMvcConfigurer {
 
 	@Override
 	public void addInterceptors(InterceptorRegistry registry) {
-		registry.addInterceptor(authOrigin).addPathPatterns("/api/auth/**");
+		registry.addInterceptor(authOrigin).addPathPatterns("/api/auth/**", "/api/engine/**");
 		registry.addInterceptor(authentication);
 	}
 
@@ -35,6 +35,11 @@ public class WebConfig implements WebMvcConfigurer {
 				.allowedOrigins(authOrigin.allowedOrigins())
 				.allowCredentials(true)
 				.allowedMethods("GET", "HEAD", "POST", "DELETE")
+				.allowedHeaders("*");
+		registry.addMapping("/api/engine/**")
+				.allowedOrigins(authOrigin.allowedOrigins())
+				.allowCredentials(true)
+				.allowedMethods("GET", "HEAD", "PUT")
 				.allowedHeaders("*");
 	}
 }

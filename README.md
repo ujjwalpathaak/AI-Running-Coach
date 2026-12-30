@@ -16,7 +16,8 @@ Node.js to Spring Boot.
 The application starts on http://localhost:8080 by default. Start the Node.js
 backend on port 4000 as well. The frontend routes `/api/health`,
 `/api/auth/session`, `/api/garmin/status`, `/api/garmin/connection`, and the
-exact `/api/garmin/runs` path to Spring Boot; other API routes use Node.js.
+exact `/api/garmin/runs` and `/api/engine/settings` paths to Spring Boot;
+other API routes use Node.js.
 
 `GET /api/health` reports whether the Spring Boot application is running. It does
 not check Node.js or other dependencies.
@@ -68,7 +69,7 @@ endpoints. Configure the Spring variables in its process environment; Node's
 `.env` file is not automatically loaded by Spring.
 
 Spring initializes its currently used authentication, connection, run, and
-fitness-summary tables from `src/main/resources/schema.sql` at startup. The
+strategy-settings tables from `src/main/resources/schema.sql` at startup. The
 database must already exist and be reachable. Existing tables are not deleted
 or upgraded. An existing `run_activities` table from the earlier schema must be
 updated or recreated before using the runs endpoint; it still has `source` and
@@ -89,6 +90,20 @@ export REDIS_URL=redis://localhost:6379
 By default, the database URL above, the current OS username, an empty password,
 and the Redis URL above are used. The Node.js schema remains available during the
 backend migration. Do not commit credentials.
+
+## Training engine skeleton
+
+The `com.runningcoach.engine` package separates fitness profile, goal
+feasibility, initial plan, resync, and completion strategies. Spring discovers
+strategy implementations by their stage and ID. `Standard Plan` and
+`Alternative Plan` are placeholders for initial-plan strategies; none of the
+strategies contains training logic yet, and executing one fails explicitly.
+
+The settings page stores per-athlete preferences for the future Spring engine.
+They do not change the existing Node.js plan engine or existing plans. When
+Spring plan creation is implemented, it must persist the result of
+`StrategySettingsService.snapshot` with each new plan and pass that snapshot
+to the orchestrator; the placeholder does not yet create or store plans.
 
 ## Test
 

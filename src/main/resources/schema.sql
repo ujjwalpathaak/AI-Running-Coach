@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS garmin_connections (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS engine_strategy_settings (
+  athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  strategy_id TEXT NOT NULL,
+  PRIMARY KEY (athlete_id, stage)
+);
+
 CREATE TABLE IF NOT EXISTS run_activities (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,

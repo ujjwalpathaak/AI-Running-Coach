@@ -38,7 +38,8 @@ public class AuthOriginInterceptor implements HandlerInterceptor {
 	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
 			throws IOException {
 		String origin = request.getHeader("Origin");
-		if ((request.getMethod().equals("POST") || request.getMethod().equals("DELETE"))
+		if ((request.getMethod().equals("POST") || request.getMethod().equals("PUT")
+				|| request.getMethod().equals("DELETE"))
 				&& (origin == null || !origins.contains(origin))) {
 			response.setStatus(HttpStatus.FORBIDDEN.value());
 			response.setContentType(MediaType.APPLICATION_JSON_VALUE);
