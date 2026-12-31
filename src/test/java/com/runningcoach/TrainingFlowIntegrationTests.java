@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
+import java.time.DayOfWeek;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,6 +39,7 @@ import com.runningcoach.engine.completion.PlanAssessment;
 import com.runningcoach.engine.completion.PlanCompletionInput;
 import com.runningcoach.engine.completion.PlanCompletionStrategy;
 import com.runningcoach.engine.fitnessprofile.RunSample;
+import com.runningcoach.engine.goalfeasibility.GoalAssessment;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityInput;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityStrategy;
 import com.runningcoach.engine.goalfeasibility.GoalTargets;
@@ -52,6 +55,7 @@ import com.runningcoach.service.SecretEncryptionService;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -121,8 +125,8 @@ class TrainingFlowIntegrationTests {
 				.andExpect(jsonPath("$.profile.distances[0].best.paceSecPerKm").value(300))
 				.andExpect(jsonPath("$.profile.distances[0].median.avgHr").value(160))
 				.andExpect(jsonPath("$.profile.distances[1].best").value(nullValue()));
-		send("/api/engine/goals", goal("Too hard", 30)).andExpect(status().isUnprocessableContent())
-				.andExpect(jsonPath("$.error").value("Goal rejected."));
+		send("/api/engine/goals/assessment", goal("Too hard", 30)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.feasibility.level").value("AMBITIOUS"));
 		assertEquals(0, count("engine_plans"));
 
 		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk())
@@ -153,11 +157,131 @@ class TrainingFlowIntegrationTests {
 	}
 
 	@Test
+	void previewsStandardFeasibilityAndAllowsAnAmbitiousGoal() throws Exception {
+		send("/api/engine/goals/assessment", goal("Race", 30)).andExpect(status().isUnprocessableContent());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/goals/assessment", goal("Race", 6)).andExpect(status().isUnprocessableContent());
+		send("/api/engine/goals/assessment", goal("Race", 30))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.feasibility.level").value("AMBITIOUS"))
+				.andExpect(jsonPath("$.feasibility.baselineLabel").value("5K"))
+				.andExpect(jsonPath("$.feasibility.estimated").value(true));
+		assertEquals(0, count("engine_plans"));
+		jdbc.update("INSERT INTO engine_strategy_settings VALUES (?, 'INITIAL_PLAN', 'test')", athleteId);
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk());
+	}
+
+	@Test
 	void reportsPlaceholdersAsUnavailableWithoutSavingAnything() throws Exception {
 		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/goals/assessment", goal("Race", 30)).andExpect(status().isOk());
+		jdbc.update("INSERT INTO engine_strategy_settings VALUES (?, 'INITIAL_PLAN', 'alternative')", athleteId);
 		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isNotImplemented())
 				.andExpect(jsonPath("$.error").value("This training step is not available yet."));
 		assertEquals(0, count("engine_plans"));
+	}
+
+	@Test
+	void createsAndReloadsAPlanUsingTheStandardStrategy() throws Exception {
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.schedule.weeks[0].sessions").isArray());
+		assertEquals(1, count("engine_plans"));
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.plan.schedule.weeks[0].sessions").isArray());
+	}
+
+	@Test
+	void reportsMissingRecentRunsWithoutSavingAPlan() throws Exception {
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		jdbc.update("UPDATE run_activities SET start_time = NOW() - interval '30 days'");
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isUnprocessableContent())
+				.andExpect(jsonPath("$.error").value("Sync at least one run from the last 28 days before creating a plan."));
+		assertEquals(0, count("engine_plans"));
+	}
+
+	@Test
+	void completesWithStandardFitnessComparisonAndRetriesFailedSync() throws Exception {
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		jdbc.update("INSERT INTO engine_strategy_settings VALUES (?, 'INITIAL_PLAN', 'test')", athleteId);
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk());
+		jdbc.update("UPDATE engine_plans SET race_date = ?", LocalDate.now(ZoneOffset.UTC).plusDays(1));
+		when(garmin.getRuns(any(), any(), any()))
+				.thenThrow(new GarminApiClient.GarminApiException(502, "Down", null))
+				.thenReturn(List.of(new GarminRunResponse("run-5k", "Run", Instant.now().toString(),
+						5, 1400, 280.0, 155, "running")));
+		when(garmin.getSamples("token", "run-5k")).thenReturn(List.of(new RunSample(5000, 1400, 155)));
+		clearInvocations(garmin);
+
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.completionError").isNotEmpty())
+				.andExpect(jsonPath("$.plan.completion").value(nullValue()));
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.completionError").value(nullValue()))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[0].statistic").value("BEST"))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[0].startTimeSec").value(1500))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[0].currentTimeSec").value(1400))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[1].statistic").value("MEDIAN"))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[1].currentTimeSec").value(1450));
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[0].currentTimeSec").value(1400));
+		verify(garmin, times(1)).getSamples("token", "run-5k");
+		verify(garmin, times(2)).getRuns(any(), any(), any());
+	}
+
+	@Test
+	void resyncsAndRecordsChangesOnceAfterRetryingFailedGarminSync() throws Exception {
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		jdbc.update("INSERT INTO engine_strategy_settings VALUES (?, 'INITIAL_PLAN', 'test')", athleteId);
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk());
+		LocalDate monday = LocalDate.now(ZoneOffset.UTC).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+		jdbc.update("UPDATE engine_plans SET created_at = ?",
+				monday.minusWeeks(1).atStartOfDay().atOffset(ZoneOffset.UTC));
+		jdbc.update("""
+				UPDATE engine_plan_sessions SET session_date = ?, distance_km = 10
+				WHERE week_number = 1 AND position = 0
+				""", monday.minusDays(6));
+		jdbc.update("""
+				INSERT INTO engine_plan_sessions (plan_id, week_number, position, session_date, type, title,
+				  description, distance_km, target_pace_sec_per_km)
+				SELECT id, 2, 0, ?, 'easy', 'Easy', 'Easy effort', 10, 300 FROM engine_plans
+				""", LocalDate.now(ZoneOffset.UTC).plusDays(1));
+		jdbc.update("DELETE FROM run_activities");
+		when(garmin.getRuns(any(), any(), any()))
+				.thenThrow(new GarminApiClient.GarminApiException(502, "Down", null))
+				.thenReturn(List.of(new GarminRunResponse("previous", "Run",
+						monday.minusDays(5).atStartOfDay(ZoneOffset.UTC).toInstant().toString(),
+						5, 1500, 300.0, 150, "running")));
+
+		jdbc.update("DELETE FROM garmin_connections WHERE athlete_id = ?", athleteId);
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.resyncError").value("Connect Garmin to sync your plan."))
+				.andExpect(jsonPath("$.resyncHistory.length()").value(0));
+		jdbc.update("INSERT INTO garmin_connections (athlete_id, encrypted_api_key) VALUES (?, ?)",
+				athleteId, encryption.encrypt("test-key"));
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.resyncError").isNotEmpty())
+				.andExpect(jsonPath("$.resyncHistory.length()").value(0));
+		assertEquals(0, count("engine_plan_resyncs"));
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.resyncError").value(nullValue()))
+				.andExpect(jsonPath("$.resyncHistory[0].plannedDistanceKm").value(10))
+				.andExpect(jsonPath("$.resyncHistory[0].actualDistanceKm").value(5))
+				.andExpect(jsonPath("$.resyncHistory[0].reductionPercent").value(20))
+				.andExpect(jsonPath("$.resyncHistory[0].changes[0].previousDistanceKm").value(10))
+				.andExpect(jsonPath("$.resyncHistory[0].changes[0].newDistanceKm").value(8))
+				.andExpect(jsonPath("$.plan.schedule.weeks[1].sessions[0].distanceKm").value(8));
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.resyncHistory.length()").value(1))
+				.andExpect(jsonPath("$.plan.schedule.weeks[1].sessions[0].distanceKm").value(8));
+		assertEquals(1, count("engine_plan_resyncs"));
+		assertEquals(1, count("engine_plan_resync_changes"));
 	}
 
 	private void choose(String strategyId) {
@@ -200,10 +324,11 @@ class TrainingFlowIntegrationTests {
 	static class FakeStrategies {
 		@Bean
 		GoalFeasibilityStrategy feasibility() {
-			class Strategy extends Fake<GoalFeasibilityInput, Outcome<GoalTargets>> implements GoalFeasibilityStrategy {
-				@Override public Outcome<GoalTargets> execute(GoalFeasibilityInput input) {
-					return input.goal().title().equals("Too hard") ? Outcome.rejected("Goal rejected.")
-							: Outcome.accepted(new GoalTargets(300, 2, 60, 4));
+			class Strategy extends Fake<GoalFeasibilityInput, Outcome<GoalAssessment>> implements GoalFeasibilityStrategy {
+				@Override public Outcome<GoalAssessment> execute(GoalFeasibilityInput input) {
+					return Outcome.accepted(new GoalAssessment(new GoalTargets(300, 2, 60, 4),
+							new GoalAssessment.Feasibility(GoalAssessment.Level.AMBITIOUS, 1, 0.2,
+									3600, "10K", 10, 3600, false)));
 				}
 			}
 			return new Strategy();
@@ -223,8 +348,8 @@ class TrainingFlowIntegrationTests {
 		PlanResyncStrategy resync() {
 			class Strategy extends Fake<PlanResyncInput, PlanResyncResult> implements PlanResyncStrategy {
 				@Override public PlanResyncResult execute(PlanResyncInput input) {
-					return new PlanResyncResult(schedule("resynced"),
-							List.of(new PlanResyncResult.Change(input.today(), "Adjusted")));
+					return new PlanResyncResult(schedule("resynced"), 10.0, 5.0, 20,
+							List.of(new PlanResyncResult.Change(input.today(), 10.0, 8.0, "Adjusted")));
 				}
 			}
 			return new Strategy();

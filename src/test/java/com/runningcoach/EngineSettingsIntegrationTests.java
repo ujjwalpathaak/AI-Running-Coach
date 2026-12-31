@@ -17,6 +17,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.runningcoach.service.SecretEncryptionService;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -70,7 +71,7 @@ class EngineSettingsIntegrationTests {
 				.andExpect(jsonPath("$.stages.length()").value(4))
 				.andExpect(jsonPath("$.stages[1].selected").value("standard"))
 				.andExpect(jsonPath("$.stages[1].options.length()").value(2))
-				.andExpect(jsonPath("$.stages[1].options[0].implemented").value(false));
+				.andExpect(jsonPath("$.stages[1].options[?(@.id == 'standard')].implemented").value(hasItem(true)));
 		String choices = """
 				{"selections":{"GOAL_FEASIBILITY":"standard",
 				"INITIAL_PLAN":"alternative","PLAN_RESYNC":"standard","PLAN_COMPLETION":"standard"}}

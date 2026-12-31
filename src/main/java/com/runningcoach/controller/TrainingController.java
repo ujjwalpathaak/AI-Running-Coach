@@ -28,6 +28,8 @@ import com.runningcoach.engine.EngineRepository;
 import com.runningcoach.engine.SavedPlan;
 import com.runningcoach.engine.StrategyNotImplementedException;
 import com.runningcoach.engine.goalfeasibility.Goal;
+import com.runningcoach.engine.goalfeasibility.GoalAssessment;
+import com.runningcoach.engine.initialplan.InitialPlanInputException;
 import com.runningcoach.model.AthleteSession;
 
 @RestController
@@ -58,15 +60,26 @@ public class TrainingController {
 	}
 
 	@RequireSession
+	@PostMapping("/goals/assessment")
+	public GoalAssessment assessGoal(@RequestAttribute(ATHLETE_SESSION) AthleteSession session,
+			@RequestBody GoalRequest request) {
+		return engine.assessGoal(session.athleteId, goal(request));
+	}
+
+	@RequireSession
 	@PostMapping("/goals")
 	public SavedPlan createPlan(@RequestAttribute(ATHLETE_SESSION) AthleteSession session,
 			@RequestBody GoalRequest request) {
+		return engine.createPlan(session.athleteId, goal(request));
+	}
+
+	private static Goal goal(GoalRequest request) {
 		if (request.title == null || request.title.isBlank() || request.raceDistanceKm == null
 				|| request.targetTimeSec == null || request.raceDate == null || request.runningDaysPerWeek == null) {
 			throw new PlanRejectedException("Fill in every goal field.");
 		}
-		return engine.createPlan(session.athleteId, new Goal(request.title.trim(), request.raceDistanceKm,
-				request.targetTimeSec, request.raceDate, request.runningDaysPerWeek));
+		return new Goal(request.title.trim(), request.raceDistanceKm,
+				request.targetTimeSec, request.raceDate, request.runningDaysPerWeek);
 	}
 
 	@RequireSession
@@ -82,8 +95,8 @@ public class TrainingController {
 		return Map.of("ended", true);
 	}
 
-	@ExceptionHandler(PlanRejectedException.class)
-	ResponseEntity<Map<String, String>> rejected(PlanRejectedException ex) {
+	@ExceptionHandler({PlanRejectedException.class, InitialPlanInputException.class})
+	ResponseEntity<Map<String, String>> rejected(RuntimeException ex) {
 		return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(Map.of("error", ex.getMessage()));
 	}
 

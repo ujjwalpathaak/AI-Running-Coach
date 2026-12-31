@@ -103,10 +103,28 @@ CREATE TABLE IF NOT EXISTS engine_plan_sessions (
 CREATE TABLE IF NOT EXISTS engine_plan_resyncs (
   plan_id UUID NOT NULL REFERENCES engine_plans(id) ON DELETE CASCADE,
   week_start DATE NOT NULL,
-  -- Resync history is not designed yet.
   placeholder TEXT,
+  planned_distance_km DOUBLE PRECISION,
+  actual_distance_km DOUBLE PRECISION,
+  reduction_percent INTEGER,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (plan_id, week_start)
+);
+
+ALTER TABLE engine_plan_resyncs ADD COLUMN IF NOT EXISTS planned_distance_km DOUBLE PRECISION;
+ALTER TABLE engine_plan_resyncs ADD COLUMN IF NOT EXISTS actual_distance_km DOUBLE PRECISION;
+ALTER TABLE engine_plan_resyncs ADD COLUMN IF NOT EXISTS reduction_percent INTEGER;
+
+CREATE TABLE IF NOT EXISTS engine_plan_resync_changes (
+  plan_id UUID NOT NULL,
+  week_start DATE NOT NULL,
+  position INTEGER NOT NULL,
+  session_date DATE NOT NULL,
+  previous_distance_km DOUBLE PRECISION,
+  new_distance_km DOUBLE PRECISION,
+  reason TEXT NOT NULL,
+  PRIMARY KEY (plan_id, week_start, position),
+  FOREIGN KEY (plan_id, week_start) REFERENCES engine_plan_resyncs(plan_id, week_start) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS run_activities (

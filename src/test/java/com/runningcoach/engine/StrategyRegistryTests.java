@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class StrategyRegistryTests {
 	@Test
 	void placeholdersFailExplicitlyAndDuplicateIdsAreRejected() {
-		assertThrows(StrategyNotImplementedException.class, () -> new StandardInitialPlan().execute(null));
+		assertThrows(StrategyNotImplementedException.class, () -> new AlternativeInitialPlan().execute(null));
 		List<EngineStrategy<?, ?>> duplicates = new ArrayList<>(List.of(
 				new StandardGoalFeasibility(), new StandardInitialPlan(), new AlternativeInitialPlan(),
 				new StandardPlanResync(), new StandardPlanCompletion()));

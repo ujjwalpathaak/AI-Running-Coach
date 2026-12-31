@@ -14,12 +14,14 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import com.runningcoach.dto.garmin.GarminRunsResponse;
+import com.runningcoach.dto.garmin.GarminRunResponse;
 import com.runningcoach.engine.completion.CompletionReport;
 import com.runningcoach.engine.completion.PlanCompletionInput;
 import com.runningcoach.engine.completion.PlanCompletionStrategy;
 import com.runningcoach.engine.fitnessprofile.FitnessProfile;
 import com.runningcoach.engine.fitnessprofile.FitnessProfileService;
 import com.runningcoach.engine.goalfeasibility.Goal;
+import com.runningcoach.engine.goalfeasibility.GoalAssessment;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityInput;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityStrategy;
 import com.runningcoach.engine.goalfeasibility.GoalTargets;
@@ -27,6 +29,7 @@ import com.runningcoach.engine.initialplan.InitialPlanInput;
 import com.runningcoach.engine.initialplan.InitialPlanStrategy;
 import com.runningcoach.engine.initialplan.PlanSchedule;
 import com.runningcoach.engine.resync.PlanResyncInput;
+import com.runningcoach.engine.resync.PlanResyncHistory;
 import com.runningcoach.engine.resync.PlanResyncStrategy;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.service.GarminRunsService;
@@ -61,7 +64,14 @@ public class EngineOrchestrator {
 		return new FitnessRefresh(result.profile(), synced.error() != null ? synced.error() : result.error());
 	}
 
-	/** Trigger: a new goal. An accepted goal goes straight on to the initial plan. */
+	/** Assess without creating a plan, so the athlete can review the result first. */
+	public GoalAssessment assessGoal(UUID athleteId, Goal goal) {
+		FitnessProfile profile = repository.findProfile(athleteId)
+				.orElseThrow(() -> new PlanRejectedException("Update your fitness profile before setting a goal."));
+		return assess(goal, profile, LocalDate.now(ZoneOffset.UTC), settings.snapshot(athleteId));
+	}
+
+	/** Trigger: a new goal. A valid goal goes straight on to the initial plan. */
 	public SavedPlan createPlan(UUID athleteId, Goal goal) {
 		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		SavedPlan previous = repository.findPlan(athleteId).orElse(null);
@@ -72,14 +82,12 @@ public class EngineOrchestrator {
 				.orElseThrow(() -> new PlanRejectedException("Update your fitness profile before setting a goal."));
 		StrategySelection strategies = settings.snapshot(athleteId);
 
-		Outcome<GoalTargets> outcome = strategy(GoalFeasibilityStrategy.class, EngineStage.GOAL_FEASIBILITY, strategies)
-				.execute(new GoalFeasibilityInput(goal, profile, today));
-		if (outcome.error() != null) throw new PlanRejectedException(outcome.error());
+		GoalTargets targets = assess(goal, profile, today, strategies).targets();
 		PlanSchedule schedule = strategy(InitialPlanStrategy.class, EngineStage.INITIAL_PLAN, strategies)
-				.execute(new InitialPlanInput(goal, outcome.value(), profile, today));
+				.execute(new InitialPlanInput(goal, targets, profile, mapRuns(garmin.storedRuns(athleteId)), today));
 
 		try {
-			repository.createPlan(athleteId, previous == null ? null : previous.id(), goal, outcome.value(), profile,
+			repository.createPlan(athleteId, previous == null ? null : previous.id(), goal, targets, profile,
 					schedule, strategies);
 		} catch (DuplicateKeyException ex) {
 			throw new PlanRejectedException("You already have an active plan.");
@@ -87,10 +95,17 @@ public class EngineOrchestrator {
 		return repository.findPlan(athleteId).orElseThrow();
 	}
 
+	private GoalAssessment assess(Goal goal, FitnessProfile profile, LocalDate today, StrategySelection strategies) {
+		Outcome<GoalAssessment> outcome = strategy(GoalFeasibilityStrategy.class, EngineStage.GOAL_FEASIBILITY, strategies)
+				.execute(new GoalFeasibilityInput(goal, profile, today));
+		if (outcome.error() != null) throw new PlanRejectedException(outcome.error());
+		return outcome.value();
+	}
+
 	/** Trigger: dashboard load. Runs the weekly resync and the race-eve assessment when they are due. */
 	public PlanSync syncPlan(AthleteSession session) {
 		SavedPlan plan = repository.findPlan(session.athleteId).orElse(null);
-		if (plan == null) return new PlanSync(null, null, null);
+		if (plan == null) return new PlanSync(null, null, null, List.of());
 
 		LocalDate today = LocalDate.now(ZoneOffset.UTC);
 		LocalDate assessmentDay = plan.goal().raceDate().minusDays(1);
@@ -103,7 +118,9 @@ public class EngineOrchestrator {
 		} else if (resyncDue(plan, today)) {
 			resyncError = attempt("resync", plan, () -> resync(session, plan, today));
 		}
-		return new PlanSync(repository.findPlan(session.athleteId).orElse(null), resyncError, completionError);
+		SavedPlan current = repository.findPlan(session.athleteId).orElse(null);
+		return new PlanSync(current, resyncError, completionError,
+				current == null ? List.of() : repository.resyncHistory(current.id()));
 	}
 
 	public void endPlan(UUID athleteId) {
@@ -121,10 +138,10 @@ public class EngineOrchestrator {
 		List<Run> progress = since(requireSyncedRuns(session).runs(), plan);
 		InitialPlanStrategy initialPlan = strategy(InitialPlanStrategy.class, EngineStage.INITIAL_PLAN,
 				plan.strategies());
-		repository.saveResync(plan, today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)),
+		LocalDate lastWeek = repository.lastResyncWeek(plan.id()).orElse(null);
+		repository.saveResync(plan, today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)), lastWeek,
 				strategy(PlanResyncStrategy.class, EngineStage.PLAN_RESYNC, plan.strategies())
-						.execute(new PlanResyncInput(plan, progress,
-								repository.lastResyncWeek(plan.id()).orElse(null), today, initialPlan)));
+						.execute(new PlanResyncInput(plan, progress, lastWeek, today, initialPlan)));
 	}
 
 	private void complete(AthleteSession session, SavedPlan plan, LocalDate today) {
@@ -144,6 +161,8 @@ public class EngineOrchestrator {
 			return null;
 		} catch (StrategyNotImplementedException ex) {
 			return "The " + step + " is not available yet.";
+		} catch (SyncUnavailableException ex) {
+			return ex.getMessage();
 		} catch (RuntimeException ex) {
 			log.error("Plan {} failed for plan {}", step, plan.id(), ex);
 			return STEP_FAILED;
@@ -152,17 +171,21 @@ public class EngineOrchestrator {
 
 	private SyncedRuns requireSyncedRuns(AthleteSession session) {
 		SyncedRuns synced = syncRuns(session);
-		if (synced.error() != null) throw new IllegalStateException(synced.error());
+		if (!synced.configured()) throw new SyncUnavailableException("Connect Garmin to sync your plan.");
+		if (synced.error() != null) throw new SyncUnavailableException(synced.error());
 		return synced;
 	}
 
 	private SyncedRuns syncRuns(AthleteSession session) {
 		GarminRunsResponse response = garmin.list(session, null, null, null);
-		List<Run> runs = response.runs.stream()
+		return new SyncedRuns(mapRuns(response.runs), response.syncError, response.configured);
+	}
+
+	private static List<Run> mapRuns(List<GarminRunResponse> runs) {
+		return runs.stream()
 				.map(run -> new Run(run.id, Instant.parse(run.startTime), run.distanceKm, run.durationSec,
 						run.avgPaceSecPerKm, run.avgHr))
 				.toList();
-		return new SyncedRuns(runs, response.syncError);
 	}
 
 	private static List<Run> since(List<Run> runs, SavedPlan plan) {
@@ -180,9 +203,14 @@ public class EngineOrchestrator {
 		return type.cast(registry.require(stage, id));
 	}
 
-	private record SyncedRuns(List<Run> runs, String error) {}
+	private record SyncedRuns(List<Run> runs, String error, boolean configured) {}
 	public record FitnessRefresh(FitnessProfile profile, String syncError) {}
-	public record PlanSync(SavedPlan plan, String resyncError, String completionError) {}
+	public record PlanSync(SavedPlan plan, String resyncError, String completionError,
+			List<PlanResyncHistory> resyncHistory) {}
+
+	private static class SyncUnavailableException extends RuntimeException {
+		SyncUnavailableException(String message) { super(message); }
+	}
 
 	public static class PlanRejectedException extends RuntimeException {
 		public PlanRejectedException(String message) {

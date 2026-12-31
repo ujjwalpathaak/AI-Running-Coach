@@ -70,6 +70,10 @@ public class GarminRunsService {
 		return response(encrypted.isPresent(), stored, syncError, startDate, endDate, limit);
 	}
 
+	public List<GarminRunResponse> storedRuns(UUID athleteId) {
+		return supportedRuns(runs.list(athleteId));
+	}
+
 	/** Fetches the time series of each run. Returns an error message if any of them could not be fetched. */
 	public String forEachRunSamples(UUID athleteId, List<String> runIds, BiConsumer<String, List<RunSample>> action) {
 		Optional<String> encrypted = connections.findEncryptedKey(athleteId);

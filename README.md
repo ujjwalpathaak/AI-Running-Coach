@@ -70,8 +70,9 @@ endpoints. Configure the Spring variables in its process environment; Node's
 
 Spring initializes its currently used authentication, connection, run,
 strategy-settings, and training engine tables from `src/main/resources/schema.sql` at startup. The
-database must already exist and be reachable. Existing tables are not deleted
-or upgraded. An existing `run_activities` table from the earlier schema must be
+database must already exist and be reachable. Existing tables are not deleted;
+the resync history columns are added to existing resync tables at startup.
+An existing `run_activities` table from the earlier schema must be
 updated or recreated before using the runs endpoint; it still has `source` and
 the old uniqueness constraint. Legacy Node.js endpoints that query this table
 still expect `source` and are incompatible with the new schema. On a new
@@ -100,16 +101,18 @@ their stage and ID. Each stage interface declares its input and output types;
 the result. All training calculations and accept/reject rules belong in the
 strategies.
 
-The current strategies are placeholders without training logic. Running one
-returns HTTP 501, so no plan can be created yet. To implement a stage, replace
+The standard goal-feasibility, initial-plan, resync, and completion strategies
+are implemented. The alternative initial-plan strategy is a placeholder; running
+it returns HTTP 501.
+To implement a placeholder, replace
 `extends UnimplementedStrategy<...>` with the stage interface.
 `Outcome.rejected` messages are shown to the user.
 
 | Stage | Trigger | Endpoint |
 | --- | --- | --- |
 | Fitness profile (no strategy) | First dashboard load of the day, or "Update profile" | `POST /api/engine/fitness-profile` (`GET` reads the saved profile) |
-| Goal feasibility | New goal submitted | `POST /api/engine/goals` |
-| Initial plan | Goal accepted | Same request |
+| Goal feasibility | Preview, and again when creating a plan | `POST /api/engine/goals/assessment`, `POST /api/engine/goals` |
+| Initial plan | Valid goal submitted | `POST /api/engine/goals` |
 | Resync | First dashboard load on or after Monday, once per week after the creation week | `POST /api/engine/plan/sync` |
 | Completion | First dashboard load from the day before the race, once | `POST /api/engine/plan/sync` |
 
@@ -130,18 +133,96 @@ A run's details are fetched from Garmin once and its efforts are kept in
 `engine_run_efforts`, so the first update makes one request for each run of
 about 5 km or more. Runs that fail are retried on the next update.
 
+### Goal feasibility
+
+The preview validates a nonempty title, positive distance and time, 1–7 running
+days per week, and a race date at least 7 days away in UTC. It needs a profile
+with at least one best effort. It uses the best effort at the closest available
+distance (by distance ratio); if different, it estimates the goal-distance time
+with `best time * (goal distance / best distance)^1.06`. This estimate may be
+inaccurate, particularly for a marathon or a very different distance.
+
+Required improvement is `max(0, (baseline time - goal time) / baseline time) /
+(days to race / 7) * 100` percent per week. The preview labels the goal as at
+or slower than the baseline (0%), within the benchmark (up to 0.2%), or
+ambitious (over 0.2%). These levels do not reject goals. The 0.2% benchmark is
+a provisional heuristic, not a validated prediction: an
+[8-week study of experienced 5K runners](https://doi.org/10.1016/j.jesf.2026.200460)
+reported average improvements of about 17–20 seconds from a baseline near 18
+minutes. Results vary between runners and do not establish a universal weekly
+rate. The [Riegel formula can underestimate marathon times](https://doi.org/10.1186/s13102-016-0052-y).
+
+### Initial plan: Progressive Distance and Pace
+
+The initial-plan contract receives the goal, its targets, the fitness profile,
+stored runs, and the UTC start date. Each strategy chooses its own recency
+window. This strategy needs at least one
+stored run from the past 28 days; refresh the fitness profile to sync Garmin
+first. It uses up to the three newest runs in that window to estimate typical
+distance, longest distance, and current pace. Starting weekly distance is the
+sum of those 28 days divided by four; short histories therefore start with a
+smaller weekly budget.
+
+The strategy supports 1–7 running days per week and schedules easy, long, and
+alternating interval/tempo sessions, with rest on other days. Short quality
+sessions become easy runs. Every third week is a deload (20% less than the
+current build budget), and the last training week is a taper (35% less); the
+day before the race is rest. Partial weeks can be shorter. The race itself is
+not a scheduled session.
+
+On distance-focus weeks, the full-week build budget and starting distances grow
+by at most 10% from the previous build level. On pace-focus weeks, the estimated
+pace improves by at most 0.2%. These are conservative planning heuristics, not
+guarantees of safe or achievable training; the plan may remain below the goal
+distance or pace. If seven running days are requested, full build weeks have no
+scheduled rest day. Plans are limited to 520 calendar weeks.
+
 ### Plans
 
 `POST /api/engine/plan/end` ends the current plan. A goal requires a saved
 fitness profile. An athlete has one active plan, and it keeps the strategy
 selections made when it was created. Resync and completion first sync Garmin. A
-failed resync is not recorded, so the next load retries it.
+failed resync or completion is not recorded, so the next load retries it.
+
+### Weekly resync: Weekly Consistency
+
+The first dashboard load in a UTC week after the plan's creation week syncs
+Garmin and compares the previous Monday–Sunday's recorded running distance
+with its scheduled distance. Every recorded run counts, including runs on rest
+days; the comparison does not verify individual workouts or intensity. A partial
+creation week uses only its scheduled sessions. If there was no planned
+distance, the schedule is unchanged. Skipped weeks are not replayed; the latest
+completed calendar week is used.
+
+At least 80% of planned distance leaves the plan unchanged; 50% to below 80%
+reduces future distances by 20%; below 50% reduces them by 35%. Only sessions
+after today are changed. All remaining distances, including taper sessions, are
+scaled together, preserving their existing relative taper; the taper is not
+reapplied. Rest days and past sessions are unchanged. A quality session that
+would be shorter than 35 minutes at its target pace becomes an easy run with no
+prescribed pace. These thresholds are planning heuristics, not safety guarantees.
+A disconnected or failed Garmin sync does not resync the plan.
+
+The schedule and structured resync record are committed together, once per week.
+The history shows the previous week's totals and each changed session. The
+dashboard also suggests a match when exactly one recorded run and one planned
+run occur on the same UTC day; other runs are shown separately. A same-day
+match is not proof that the planned workout was completed.
+
+### Plan completion
+
+The standard completion strategy, Fitness Comparison, compares the starting
+profile with a freshly calculated profile for best and median results at each
+distance. The dashboard shows time, pace, and available heart rate, including
+new or unavailable results. Both snapshots use all stored runs, not only runs
+during the plan; differences are not proof that the plan caused them. The
+assessment is saved once on the first dashboard load from race eve onward.
 
 Data is stored in `engine_fitness_profiles` (with one row per distance in
 `engine_fitness_race_timings`), `engine_plans` (with its schedule in
 `engine_plan_weeks` and `engine_plan_sessions`), and
-`engine_plan_resyncs`, which only records the weeks already resynced; resync
-history is not designed yet. These plans are separate from Node.js plans, which the
+`engine_plan_resyncs` and `engine_plan_resync_changes` for resync history.
+These plans are separate from Node.js plans, which the
 dashboard no longer shows.
 
 ## Test

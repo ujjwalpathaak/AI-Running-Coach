@@ -42,7 +42,7 @@ class PostgresSchemaIntegrationTests {
 				ORDER BY table_name
 				""", String.class, schema);
 		assertEquals(List.of("athletes", "auth_sessions", "engine_fitness_profiles",
-				"engine_fitness_race_timings", "engine_plan_resyncs",
+				"engine_fitness_race_timings", "engine_plan_resync_changes", "engine_plan_resyncs",
 				"engine_plan_sessions", "engine_plan_weeks",
 				"engine_plans", "engine_run_efforts", "engine_strategy_settings", "garmin_connections",
 				"run_activities"), tables);
@@ -52,8 +52,28 @@ class PostgresSchemaIntegrationTests {
 				""", Integer.class, schema));
 
 		jdbc.update("INSERT INTO athletes (google_subject, name) VALUES (?, ?)", "test-subject", "Test");
+		UUID planId = jdbc.queryForObject("""
+				INSERT INTO engine_plans (athlete_id, title, race_distance_km, target_time_sec, race_date,
+				  running_days_per_week, target_pace_sec_per_km, distance_gap_km, pace_gap_sec_per_km,
+				  weeks_available, starting_profile, strategies)
+				SELECT id, 'Race', 10, 3000, CURRENT_DATE, 3, 300, 0, 0, 4, '{}'::jsonb, '{}'::jsonb
+				FROM athletes WHERE google_subject = 'test-subject' RETURNING id
+				""", UUID.class);
+		jdbc.update("INSERT INTO engine_plan_resyncs (plan_id, week_start, placeholder) VALUES (?, CURRENT_DATE, 'kept')",
+				planId);
+		jdbc.execute("""
+				ALTER TABLE engine_plan_resyncs DROP COLUMN planned_distance_km,
+				  DROP COLUMN actual_distance_km, DROP COLUMN reduction_percent
+				""");
 		startWithSchema(testDataSource);
 		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM athletes", Integer.class));
+		assertEquals("kept", jdbc.queryForObject(
+				"SELECT placeholder FROM engine_plan_resyncs WHERE plan_id = ?", String.class, planId));
+		assertEquals(3, jdbc.queryForObject("""
+				SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = ?
+				  AND table_name = 'engine_plan_resyncs'
+				  AND column_name IN ('planned_distance_km', 'actual_distance_km', 'reduction_percent')
+				""", Integer.class, schema));
 	}
 
 	private void startWithSchema(DataSource source) {

@@ -8,6 +8,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,6 +23,7 @@ import com.runningcoach.engine.goalfeasibility.Goal;
 import com.runningcoach.engine.goalfeasibility.GoalTargets;
 import com.runningcoach.engine.initialplan.PlanSchedule;
 import com.runningcoach.engine.resync.PlanResyncResult;
+import com.runningcoach.engine.resync.PlanResyncHistory;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -177,16 +179,63 @@ public class EngineRepository {
 		return Optional.ofNullable(weeks.getFirst()).map(Date::toLocalDate);
 	}
 
+	public List<PlanResyncHistory> resyncHistory(UUID planId) {
+		Map<LocalDate, PlanResyncHistory> history = new LinkedHashMap<>();
+		jdbc.query("""
+				SELECT r.week_start, r.created_at, r.planned_distance_km, r.actual_distance_km,
+				  r.reduction_percent, c.session_date, c.previous_distance_km, c.new_distance_km, c.reason
+				FROM engine_plan_resyncs r
+				LEFT JOIN engine_plan_resync_changes c ON c.plan_id = r.plan_id AND c.week_start = r.week_start
+				WHERE r.plan_id = ? ORDER BY r.week_start DESC, c.position
+				""", row -> {
+			LocalDate week = row.getObject("week_start", LocalDate.class);
+			PlanResyncHistory entry = history.get(week);
+			if (entry == null) {
+				entry = new PlanResyncHistory(week, row.getTimestamp("created_at").toInstant(),
+						row.getObject("planned_distance_km", Double.class),
+						row.getObject("actual_distance_km", Double.class),
+						row.getObject("reduction_percent", Integer.class), new ArrayList<>());
+				history.put(week, entry);
+			}
+			LocalDate date = row.getObject("session_date", LocalDate.class);
+			if (date != null) entry.changes().add(new PlanResyncResult.Change(date,
+					row.getObject("previous_distance_km", Double.class),
+					row.getObject("new_distance_km", Double.class), row.getString("reason")));
+		}, planId);
+		return List.copyOf(history.values());
+	}
+
 	/** Records the week and applies the new schedule once, even if two page loads resync together. */
 	@Transactional
-	public void saveResync(SavedPlan plan, LocalDate weekStart, PlanResyncResult result) {
+	public void saveResync(SavedPlan plan, LocalDate weekStart, LocalDate previousWeek, PlanResyncResult result) {
+		List<UUID> locked = jdbc.queryForList("""
+				SELECT id FROM engine_plans WHERE id = ? AND ended_at IS NULL AND completion IS NULL FOR UPDATE
+				""", UUID.class, plan.id());
+		if (locked.isEmpty()) throw new IllegalStateException("Plan is no longer active.");
+		LocalDate latest = lastResyncWeek(plan.id()).orElse(null);
+		if (latest != null && !latest.isBefore(weekStart)) return;
+		if (!Objects.equals(latest, previousWeek) || !findSchedule(plan.id()).equals(plan.schedule())) {
+			throw new IllegalStateException("Plan changed during resync; retry with the latest schedule.");
+		}
 		int inserted = jdbc.update("""
-				INSERT INTO engine_plan_resyncs (plan_id, week_start) VALUES (?, ?)
+				INSERT INTO engine_plan_resyncs
+				  (plan_id, week_start, planned_distance_km, actual_distance_km, reduction_percent)
+				VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT (plan_id, week_start) DO NOTHING
-				""", plan.id(), Date.valueOf(weekStart));
+				""", plan.id(), Date.valueOf(weekStart), result.plannedDistanceKm(),
+				result.actualDistanceKm(), result.reductionPercent());
 		if (inserted == 1) {
 			jdbc.update("DELETE FROM engine_plan_weeks WHERE plan_id = ?", plan.id());
 			insertSchedule(plan.id(), result.schedule());
+			int position = 0;
+			for (PlanResyncResult.Change change : result.changes()) {
+				jdbc.update("""
+						INSERT INTO engine_plan_resync_changes
+						  (plan_id, week_start, position, session_date, previous_distance_km, new_distance_km, reason)
+						VALUES (?, ?, ?, ?, ?, ?, ?)
+						""", plan.id(), Date.valueOf(weekStart), position++, change.date(),
+						change.previousDistanceKm(), change.newDistanceKm(), change.reason());
+			}
 		}
 	}
 
