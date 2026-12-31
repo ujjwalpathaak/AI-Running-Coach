@@ -48,7 +48,9 @@ public class TrainingController {
 	@GetMapping("/fitness-profile")
 	public Map<String, Object> profile(@RequestAttribute(ATHLETE_SESSION) AthleteSession session) {
 		Map<String, Object> body = new HashMap<>();
-		body.put("profile", repository.findProfile(session.athleteId).orElse(null));
+		var saved = repository.findSavedProfile(session.athleteId).orElse(null);
+		body.put("profile", saved == null ? null : saved.profile());
+		body.put("lastSuccessfulRefreshDate", saved == null ? null : saved.lastSuccessfulRefreshDate());
 		return body;
 	}
 

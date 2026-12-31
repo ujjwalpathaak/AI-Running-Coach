@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS engine_strategy_settings (
 
 CREATE TABLE IF NOT EXISTS engine_fitness_profiles (
   athlete_id UUID PRIMARY KEY REFERENCES athletes(id) ON DELETE CASCADE,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_successful_refresh_date DATE
 );
 
 -- One row per distance bucket; the columns are empty until a run is long enough.

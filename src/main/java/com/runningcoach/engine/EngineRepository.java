@@ -38,9 +38,17 @@ public class EngineRepository {
 	}
 
 	public Optional<FitnessProfile> findProfile(UUID athleteId) {
-		return jdbc.query("SELECT athlete_id FROM engine_fitness_profiles WHERE athlete_id = ?",
-				(row, index) -> new FitnessProfile(findRaceTimings(athleteId)), athleteId).stream().findFirst();
+		return findSavedProfile(athleteId).map(SavedFitnessProfile::profile);
 	}
+
+	public Optional<SavedFitnessProfile> findSavedProfile(UUID athleteId) {
+		return jdbc.query("SELECT last_successful_refresh_date FROM engine_fitness_profiles WHERE athlete_id = ?",
+				(row, index) -> new SavedFitnessProfile(new FitnessProfile(findRaceTimings(athleteId)),
+						row.getObject("last_successful_refresh_date", LocalDate.class)),
+				athleteId).stream().findFirst();
+	}
+
+	public record SavedFitnessProfile(FitnessProfile profile, LocalDate lastSuccessfulRefreshDate) {}
 
 	private List<FitnessProfile.Distance> findRaceTimings(UUID athleteId) {
 		Map<DistanceBucket, FitnessProfile.Distance> distances = new EnumMap<>(DistanceBucket.class);
@@ -65,12 +73,13 @@ public class EngineRepository {
 	}
 
 	@Transactional
-	public void saveProfile(UUID athleteId, FitnessProfile profile) {
+	public void saveProfile(UUID athleteId, FitnessProfile profile, LocalDate lastSuccessfulRefreshDate) {
 		// The upsert locks the athlete's row, so concurrent refreshes replace the timings one at a time.
 		jdbc.update("""
-				INSERT INTO engine_fitness_profiles (athlete_id) VALUES (?)
-				ON CONFLICT (athlete_id) DO UPDATE SET updated_at = NOW()
-				""", athleteId);
+				INSERT INTO engine_fitness_profiles (athlete_id, last_successful_refresh_date) VALUES (?, ?)
+				ON CONFLICT (athlete_id) DO UPDATE SET updated_at = NOW(),
+				  last_successful_refresh_date = EXCLUDED.last_successful_refresh_date
+				""", athleteId, lastSuccessfulRefreshDate);
 		jdbc.update("DELETE FROM engine_fitness_race_timings WHERE athlete_id = ?", athleteId);
 		for (FitnessProfile.Distance distance : profile.distances()) {
 			FitnessProfile.Timing best = distance.best();

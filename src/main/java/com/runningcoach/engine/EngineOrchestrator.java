@@ -60,8 +60,10 @@ public class EngineOrchestrator {
 	public FitnessRefresh refreshFitnessProfile(AthleteSession session) {
 		SyncedRuns synced = syncRuns(session);
 		FitnessProfileService.Result result = fitness.build(session.athleteId, synced.runs());
-		repository.saveProfile(session.athleteId, result.profile());
-		return new FitnessRefresh(result.profile(), synced.error() != null ? synced.error() : result.error());
+		String error = synced.error() != null ? synced.error() : result.error();
+		LocalDate refreshedOn = synced.configured() && error == null ? LocalDate.now(ZoneOffset.UTC) : null;
+		repository.saveProfile(session.athleteId, result.profile(), refreshedOn);
+		return new FitnessRefresh(result.profile(), error);
 	}
 
 	/** Assess without creating a plan, so the athlete can review the result first. */
