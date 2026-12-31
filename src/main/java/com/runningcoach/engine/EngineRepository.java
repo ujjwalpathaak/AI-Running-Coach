@@ -3,6 +3,8 @@ package com.runningcoach.engine;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.runningcoach.engine.completion.CompletionReport;
+import com.runningcoach.engine.fitnessprofile.DistanceBucket;
 import com.runningcoach.engine.fitnessprofile.FitnessProfile;
 import com.runningcoach.engine.goalfeasibility.Goal;
 import com.runningcoach.engine.goalfeasibility.GoalTargets;
@@ -33,60 +36,51 @@ public class EngineRepository {
 	}
 
 	public Optional<FitnessProfile> findProfile(UUID athleteId) {
-		return jdbc.query("""
-				SELECT current_pace_sec_per_km, longest_run_km, typical_session_km, source_run_ids
-				FROM engine_fitness_profiles WHERE athlete_id = ?
-				""", (row, index) -> new FitnessProfile(
-				row.getInt("current_pace_sec_per_km"),
-				row.getDouble("longest_run_km"),
-				row.getDouble("typical_session_km"),
-				findRaceTimings(athleteId),
-				List.of((String[]) row.getArray("source_run_ids").getArray())),
-				athleteId).stream().findFirst();
+		return jdbc.query("SELECT athlete_id FROM engine_fitness_profiles WHERE athlete_id = ?",
+				(row, index) -> new FitnessProfile(findRaceTimings(athleteId)), athleteId).stream().findFirst();
 	}
 
-	private List<FitnessProfile.RaceTiming> findRaceTimings(UUID athleteId) {
-		return jdbc.query("""
-				SELECT label, distance_km, statistic, time_sec, pace_sec_per_km, avg_hr
+	private List<FitnessProfile.Distance> findRaceTimings(UUID athleteId) {
+		Map<DistanceBucket, FitnessProfile.Distance> distances = new EnumMap<>(DistanceBucket.class);
+		jdbc.query("""
+				SELECT label, best_time_sec, best_avg_hr, median_time_sec, median_avg_hr
 				FROM engine_fitness_race_timings WHERE athlete_id = ?
-				ORDER BY distance_km, label, statistic DESC
-				""", (row, index) -> new FitnessProfile.RaceTiming(
-				row.getString("label"),
-				row.getDouble("distance_km"),
-				FitnessProfile.Statistic.valueOf(row.getString("statistic")),
-				row.getInt("time_sec"),
-				row.getInt("pace_sec_per_km"),
-				row.getObject("avg_hr", Integer.class)),
-				athleteId);
+				""", row -> {
+			String label = row.getString("label");
+			DistanceBucket bucket = Arrays.stream(DistanceBucket.values())
+					.filter(value -> value.label.equals(label)).findFirst().orElseThrow();
+			distances.put(bucket, new FitnessProfile.Distance(label, bucket.distanceKm,
+					timing(bucket, row.getObject("best_time_sec", Integer.class),
+							row.getObject("best_avg_hr", Integer.class)),
+					timing(bucket, row.getObject("median_time_sec", Integer.class),
+							row.getObject("median_avg_hr", Integer.class))));
+		}, athleteId);
+		return List.copyOf(distances.values());
+	}
+
+	private static FitnessProfile.Timing timing(DistanceBucket bucket, Integer timeSec, Integer avgHr) {
+		return timeSec == null ? null : FitnessProfile.Timing.of(timeSec, bucket.distanceKm, avgHr);
 	}
 
 	@Transactional
 	public void saveProfile(UUID athleteId, FitnessProfile profile) {
+		// The upsert locks the athlete's row, so concurrent refreshes replace the timings one at a time.
 		jdbc.update("""
-				INSERT INTO engine_fitness_profiles
-				  (athlete_id, current_pace_sec_per_km, longest_run_km, typical_session_km, source_run_ids)
-				VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT (athlete_id) DO UPDATE SET
-				  current_pace_sec_per_km = EXCLUDED.current_pace_sec_per_km,
-				  longest_run_km = EXCLUDED.longest_run_km,
-				  typical_session_km = EXCLUDED.typical_session_km,
-				  source_run_ids = EXCLUDED.source_run_ids,
-				  updated_at = NOW()
-				""", athleteId, profile.currentPaceSecPerKm(), profile.longestRunKm(), profile.typicalSessionKm(),
-				profile.sourceRunIds().toArray(String[]::new));
+				INSERT INTO engine_fitness_profiles (athlete_id) VALUES (?)
+				ON CONFLICT (athlete_id) DO UPDATE SET updated_at = NOW()
+				""", athleteId);
 		jdbc.update("DELETE FROM engine_fitness_race_timings WHERE athlete_id = ?", athleteId);
-		for (FitnessProfile.RaceTiming timing : profile.raceTimings()) {
+		for (FitnessProfile.Distance distance : profile.distances()) {
+			FitnessProfile.Timing best = distance.best();
+			FitnessProfile.Timing median = distance.median();
 			jdbc.update("""
 					INSERT INTO engine_fitness_race_timings
-					  (athlete_id, label, statistic, distance_km, time_sec, pace_sec_per_km, avg_hr)
-					VALUES (?, ?, ?, ?, ?, ?, ?)
-					""", athleteId, timing.label(), timing.statistic().name(), timing.distanceKm(), timing.timeSec(),
-					timing.paceSecPerKm(), timing.avgHr());
+					  (athlete_id, label, best_time_sec, best_avg_hr, median_time_sec, median_avg_hr)
+					VALUES (?, ?, ?, ?, ?, ?)
+					""", athleteId, distance.label(),
+					best == null ? null : best.timeSec(), best == null ? null : best.avgHr(),
+					median == null ? null : median.timeSec(), median == null ? null : median.avgHr());
 		}
-	}
-
-	public void deleteProfile(UUID athleteId) {
-		jdbc.update("DELETE FROM engine_fitness_profiles WHERE athlete_id = ?", athleteId);
 	}
 
 	/** The latest plan the athlete has not ended, including one whose race day has passed. */

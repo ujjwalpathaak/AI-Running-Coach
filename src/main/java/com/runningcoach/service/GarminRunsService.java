@@ -5,6 +5,8 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.function.BiConsumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import com.runningcoach.dto.garmin.GarminRunResponse;
 import com.runningcoach.dto.garmin.GarminRunsResponse;
+import com.runningcoach.engine.fitnessprofile.RunSample;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.repository.GarminRepository;
 import com.runningcoach.repository.GarminRunRepository;
@@ -20,6 +23,7 @@ import com.runningcoach.service.GarminApiClient.GarminApiException;
 @Service
 public class GarminRunsService {
 	private static final Logger log = LoggerFactory.getLogger(GarminRunsService.class);
+	private static final String DETAILS_FAILED = "Could not read some Garmin activities. Please try again.";
 	private final GarminRepository connections;
 	private final GarminRunRepository runs;
 	private final SecretEncryptionService encryption;
@@ -64,6 +68,30 @@ public class GarminRunsService {
 			}
 		}
 		return response(encrypted.isPresent(), stored, syncError, startDate, endDate, limit);
+	}
+
+	/** Fetches the time series of each run. Returns an error message if any of them could not be fetched. */
+	public String forEachRunSamples(UUID athleteId, List<String> runIds, BiConsumer<String, List<RunSample>> action) {
+		Optional<String> encrypted = connections.findEncryptedKey(athleteId);
+		if (runIds.isEmpty()) return null;
+		if (encrypted.isEmpty()) return DETAILS_FAILED;
+		String token;
+		try {
+			token = client.requestToken(encryption.decrypt(encrypted.get()));
+		} catch (GarminApiException | IllegalArgumentException | IllegalStateException ex) {
+			log.warn("Garmin activity details sync failed for athlete {}: {}", athleteId, ex.getMessage());
+			return DETAILS_FAILED;
+		}
+		String error = null;
+		for (String runId : runIds) {
+			try {
+				action.accept(runId, client.getSamples(token, runId));
+			} catch (GarminApiException ex) {
+				log.warn("Garmin details for activity {} failed: {}", runId, ex.getMessage());
+				error = DETAILS_FAILED;
+			}
+		}
+		return error;
 	}
 
 	private static List<GarminRunResponse> supportedRuns(List<GarminRunResponse> runs) {

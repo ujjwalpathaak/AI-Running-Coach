@@ -10,9 +10,11 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -26,6 +28,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import com.runningcoach.dto.garmin.GarminRunResponse;
+import com.runningcoach.engine.fitnessprofile.RunSample;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -37,6 +40,7 @@ public class GarminApiClient {
 	private static final String TOKEN_PATH =
 			"/personalapitoken-service/personal-api/personal-api-key/token";
 	private static final String ACTIVITIES_PATH = "/activitylist-service/activities/search/activities";
+	private static final String DETAILS_PATH = "/activity-service/activity/{id}/details";
 	private static final int PAGE_SIZE = 50;
 	private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
 	private final RestClient client;
@@ -135,6 +139,74 @@ public class GarminApiClient {
 			if (activities.size() < PAGE_SIZE) break;
 		}
 		return runs;
+	}
+
+	/** The activity's time series; empty if Garmin has none. */
+	public List<RunSample> getSamples(String token, String activityId) {
+		String body;
+		try {
+			body = client.get()
+					.uri(DETAILS_PATH + "?maxChartSize=5000&maxPolylineSize=0", activityId)
+					.header("Authorization", "Bearer " + token).retrieve().body(String.class);
+		} catch (RestClientResponseException ex) {
+			throw new GarminApiException(502,
+					"Garmin activity details request failed (" + ex.getStatusCode().value() + ").", ex);
+		} catch (RestClientException ex) {
+			throw new GarminApiException(502,
+					"Garmin activity details request failed: " + ex.getClass().getSimpleName(), ex);
+		}
+		JsonNode details;
+		try {
+			details = body == null ? null : json.readTree(body);
+		} catch (JacksonException ex) {
+			throw new GarminApiException(502, "Garmin activity details response is invalid.", ex);
+		}
+		if (details == null || !details.isObject()) {
+			throw new GarminApiException(502, "Garmin activity details response is invalid.", null);
+		}
+		return mapSamples(details);
+	}
+
+	// Each sample is an array of values; the descriptors say which position holds which metric.
+	private static List<RunSample> mapSamples(JsonNode details) {
+		Map<String, Integer> columns = new HashMap<>();
+		JsonNode descriptors = details.path("metricDescriptors");
+		JsonNode metrics = details.path("activityDetailMetrics");
+		if (!descriptors.isArray() || !metrics.isArray()) {
+			throw new GarminApiException(502, "Garmin activity details response is invalid.", null);
+		}
+		for (int i = 0; i < descriptors.size(); i++) {
+			JsonNode descriptor = descriptors.get(i);
+			columns.put(text(descriptor.get("key")), descriptor.path("metricsIndex").asInt(i));
+		}
+		if (!metrics.isEmpty() && (!columns.containsKey("sumDistance")
+				|| (!columns.containsKey("sumDuration") && !columns.containsKey("sumElapsedDuration")))) {
+			throw new GarminApiException(502, "Garmin activity details metrics are missing.", null);
+		}
+		List<RunSample> samples = new ArrayList<>();
+		double covered = 0;
+		double elapsed = 0;
+		for (JsonNode sample : metrics) {
+			JsonNode values = sample.isArray() ? sample : sample.path("metrics");
+			Double distance = metric(values, columns.get("sumDistance"));
+			Double duration = metric(values, columns.get("sumDuration"));
+			if (duration == null) duration = metric(values, columns.get("sumElapsedDuration"));
+			if (distance == null || duration == null || distance < covered || duration < elapsed) continue;
+			covered = distance;
+			elapsed = duration;
+			Double heartRate = metric(values, columns.get("directHeartRate"));
+			samples.add(new RunSample(distance, duration,
+					heartRate == null || heartRate <= 0 || heartRate > Short.MAX_VALUE
+							? null : (int) Math.round(heartRate)));
+		}
+		if (!metrics.isEmpty() && samples.isEmpty()) {
+			throw new GarminApiException(502, "Garmin activity details contain no valid samples.", null);
+		}
+		return samples;
+	}
+
+	private static Double metric(JsonNode values, Integer column) {
+		return column == null ? null : number(values.get(column));
 	}
 
 	private GarminRunResponse mapActivity(JsonNode raw) {

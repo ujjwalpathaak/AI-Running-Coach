@@ -44,7 +44,8 @@ class PostgresSchemaIntegrationTests {
 		assertEquals(List.of("athletes", "auth_sessions", "engine_fitness_profiles",
 				"engine_fitness_race_timings", "engine_plan_resyncs",
 				"engine_plan_sessions", "engine_plan_weeks",
-				"engine_plans", "engine_strategy_settings", "garmin_connections", "run_activities"), tables);
+				"engine_plans", "engine_run_efforts", "engine_strategy_settings", "garmin_connections",
+				"run_activities"), tables);
 		assertEquals(0, jdbc.queryForObject("""
 				SELECT COUNT(*) FROM information_schema.columns
 				WHERE table_schema = ? AND table_name = 'run_activities' AND column_name = 'source'

@@ -1,8 +1,10 @@
 package com.runningcoach;
 
 import java.sql.Connection;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,20 +23,20 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
+import com.runningcoach.dto.garmin.GarminRunResponse;
 import com.runningcoach.engine.EngineStrategy;
 import com.runningcoach.engine.Outcome;
 import com.runningcoach.engine.completion.PlanAssessment;
 import com.runningcoach.engine.completion.PlanCompletionInput;
 import com.runningcoach.engine.completion.PlanCompletionStrategy;
-import com.runningcoach.engine.fitnessprofile.FitnessProfile;
-import com.runningcoach.engine.fitnessprofile.FitnessProfileInput;
-import com.runningcoach.engine.fitnessprofile.FitnessProfileStrategy;
+import com.runningcoach.engine.fitnessprofile.RunSample;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityInput;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityStrategy;
 import com.runningcoach.engine.goalfeasibility.GoalTargets;
@@ -44,22 +46,33 @@ import com.runningcoach.engine.initialplan.PlanSchedule;
 import com.runningcoach.engine.resync.PlanResyncInput;
 import com.runningcoach.engine.resync.PlanResyncResult;
 import com.runningcoach.engine.resync.PlanResyncStrategy;
+import com.runningcoach.service.GarminApiClient;
 import com.runningcoach.service.SecretEncryptionService;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @EnabledIfEnvironmentVariable(named = "GARMIN_INTEGRATION_TEST", matches = "true")
-@SpringBootTest(properties = "spring.sql.init.mode=never")
+@SpringBootTest(properties = {
+		"GARMIN_KEY_ENCRYPTION_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"spring.sql.init.mode=never"
+})
 @Transactional
 class TrainingFlowIntegrationTests {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired DataSource dataSource;
 	@Autowired WebApplicationContext context;
+	@Autowired SecretEncryptionService encryption;
+	@MockitoBean GarminApiClient garmin;
 	private MockMvc mvc;
 	private final Cookie cookie = new Cookie("arc_session", "flow-token");
 	private final UUID athleteId = UUID.randomUUID();
@@ -75,6 +88,17 @@ class TrainingFlowIntegrationTests {
 		jdbc.update("INSERT INTO athletes (id, google_subject, name) VALUES (?, 'flow', 'Flow')", athleteId);
 		jdbc.update("INSERT INTO auth_sessions VALUES (?, ?, NOW() + interval '1 day')",
 				SecretEncryptionService.hashToken("flow-token"), athleteId);
+		jdbc.update("INSERT INTO garmin_connections (athlete_id, encrypted_api_key) VALUES (?, ?)",
+				athleteId, encryption.encrypt("test-key"));
+
+		String startTime = Instant.now().minus(1, ChronoUnit.DAYS).toString();
+		when(garmin.getRuns(any(), any(), any())).thenReturn(List.of(
+				new GarminRunResponse("run-6k", "Run", startTime, 6, 1920, 320.0, 155, "running"),
+				new GarminRunResponse("run-3k", "Run", startTime, 3, 900, 300.0, 150, "running")));
+		when(garmin.requestToken("test-key")).thenReturn("token");
+		when(garmin.getSamples("token", "run-6k"))
+				.thenThrow(new GarminApiClient.GarminApiException(502, "Down", null))
+				.thenReturn(List.of(new RunSample(1000, 420, 120), new RunSample(6000, 1920, 160)));
 	}
 
 	@Test
@@ -83,15 +107,20 @@ class TrainingFlowIntegrationTests {
 		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isUnprocessableContent());
 
 		send("/api/engine/fitness-profile", "").andExpect(status().isOk())
-				.andExpect(jsonPath("$.profile.currentPaceSecPerKm").value(360));
-		// Saving again replaces the timings; reading them back returns them shortest first.
+				.andExpect(jsonPath("$.syncError").isNotEmpty())
+				.andExpect(jsonPath("$.profile.distances[0].best").value(nullValue()));
+		// The failed run is fetched again; a successful one is not.
+		send("/api/engine/fitness-profile", "").andExpect(jsonPath("$.syncError").value(nullValue()));
 		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		verify(garmin, times(2)).getSamples("token", "run-6k");
+		verify(garmin, never()).getSamples("token", "run-3k");
 		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
-				.andExpect(jsonPath("$.profile.raceTimings.length()").value(2))
-				.andExpect(jsonPath("$.profile.raceTimings[0].avgHr").value(160))
-				.andExpect(jsonPath("$.profile.raceTimings[1].distanceKm").value(21.0975))
-				.andExpect(jsonPath("$.profile.raceTimings[1].avgHr").value(nullValue()))
-				.andExpect(jsonPath("$.profile.sourceRunIds[1]").value("run-2"));
+				.andExpect(jsonPath("$.profile.distances.length()").value(5))
+				.andExpect(jsonPath("$.profile.distances[0].label").value("5K"))
+				.andExpect(jsonPath("$.profile.distances[0].best.timeSec").value(1500))
+				.andExpect(jsonPath("$.profile.distances[0].best.paceSecPerKm").value(300))
+				.andExpect(jsonPath("$.profile.distances[0].median.avgHr").value(160))
+				.andExpect(jsonPath("$.profile.distances[1].best").value(nullValue()));
 		send("/api/engine/goals", goal("Too hard", 30)).andExpect(status().isUnprocessableContent())
 				.andExpect(jsonPath("$.error").value("Goal rejected."));
 		assertEquals(0, count("engine_plans"));
@@ -116,7 +145,8 @@ class TrainingFlowIntegrationTests {
 
 		jdbc.update("UPDATE engine_plans SET race_date = ?", LocalDate.now(ZoneOffset.UTC).plusDays(1));
 		send("/api/engine/plan/sync", "").andExpect(jsonPath("$.plan.completion.assessment.summary").value("Done"))
-				.andExpect(jsonPath("$.plan.completion.startingProfile.currentPaceSecPerKm").value(360));
+				.andExpect(jsonPath("$.plan.completion.startingProfile.distances[0].best.timeSec").value(1500))
+				.andExpect(jsonPath("$.plan.completion.currentProfile.distances[0].best.timeSec").value(1500));
 
 		send("/api/engine/plan/end", "").andExpect(status().isOk());
 		send("/api/engine/plan/sync", "").andExpect(jsonPath("$.plan").doesNotExist());
@@ -124,14 +154,14 @@ class TrainingFlowIntegrationTests {
 
 	@Test
 	void reportsPlaceholdersAsUnavailableWithoutSavingAnything() throws Exception {
-		send("/api/engine/fitness-profile", "").andExpect(status().isNotImplemented())
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isNotImplemented())
 				.andExpect(jsonPath("$.error").value("This training step is not available yet."));
-		assertEquals(0, count("engine_fitness_profiles"));
+		assertEquals(0, count("engine_plans"));
 	}
 
 	private void choose(String strategyId) {
-		for (String stage : List.of("FITNESS_PROFILE", "GOAL_FEASIBILITY", "INITIAL_PLAN", "PLAN_RESYNC",
-				"PLAN_COMPLETION")) {
+		for (String stage : List.of("GOAL_FEASIBILITY", "INITIAL_PLAN", "PLAN_RESYNC", "PLAN_COMPLETION")) {
 			jdbc.update("INSERT INTO engine_strategy_settings VALUES (?, ?, ?)", athleteId, stage, strategyId);
 		}
 	}
@@ -168,19 +198,6 @@ class TrainingFlowIntegrationTests {
 
 	@TestConfiguration
 	static class FakeStrategies {
-		@Bean
-		FitnessProfileStrategy fitness() {
-			class Strategy extends Fake<FitnessProfileInput, Outcome<FitnessProfile>> implements FitnessProfileStrategy {
-				@Override public Outcome<FitnessProfile> execute(FitnessProfileInput input) {
-					return Outcome.accepted(new FitnessProfile(360, 8, 5, List.of(
-							new FitnessProfile.RaceTiming("Half", 21.0975, FitnessProfile.Statistic.MEDIAN, 7200, 341, null),
-							new FitnessProfile.RaceTiming("5K", 5, FitnessProfile.Statistic.BEST, 1600, 320, 160)),
-							List.of("run-1", "run-2")));
-				}
-			}
-			return new Strategy();
-		}
-
 		@Bean
 		GoalFeasibilityStrategy feasibility() {
 			class Strategy extends Fake<GoalFeasibilityInput, Outcome<GoalTargets>> implements GoalFeasibilityStrategy {

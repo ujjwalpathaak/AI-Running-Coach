@@ -93,21 +93,21 @@ backend migration. Do not commit credentials.
 
 ## Training engine
 
-The `com.runningcoach.engine` package separates fitness profile, goal
-feasibility, initial plan, resync, and completion strategies. Spring discovers
-strategy implementations by their stage and ID. Each stage interface declares
-its input and output types; `EngineOrchestrator` gathers the input, runs the
-selected strategy, and saves the result. All calculations and accept/reject
-rules belong in the strategies.
+The `com.runningcoach.engine` package separates goal feasibility, initial plan,
+resync, and completion strategies. Spring discovers strategy implementations by
+their stage and ID. Each stage interface declares its input and output types;
+`EngineOrchestrator` gathers the input, runs the selected strategy, and saves
+the result. All training calculations and accept/reject rules belong in the
+strategies.
 
 The current strategies are placeholders without training logic. Running one
-returns HTTP 501, so no profile or plan can be created yet. To implement a
-stage, replace `extends UnimplementedStrategy<...>` with the stage interface.
+returns HTTP 501, so no plan can be created yet. To implement a stage, replace
+`extends UnimplementedStrategy<...>` with the stage interface.
 `Outcome.rejected` messages are shown to the user.
 
 | Stage | Trigger | Endpoint |
 | --- | --- | --- |
-| Fitness profile | First dashboard load of the day, or "Update profile" | `POST /api/engine/fitness-profile` (`GET` reads the saved profile) |
+| Fitness profile (no strategy) | First dashboard load of the day, or "Update profile" | `POST /api/engine/fitness-profile` (`GET` reads the saved profile) |
 | Goal feasibility | New goal submitted | `POST /api/engine/goals` |
 | Initial plan | Goal accepted | Same request |
 | Resync | First dashboard load on or after Monday, once per week after the creation week | `POST /api/engine/plan/sync` |
@@ -115,13 +115,29 @@ stage, replace `extends UnimplementedStrategy<...>` with the stage interface.
 
 All dates and triggers use UTC, so a new day or week starts at 00:00 UTC.
 
+### Fitness profile
+
+The profile is calculated the same way for every athlete. It holds the best and
+median time, pace, and heart rate for 5K, 10K, 15K, 21K, and 42K, using all stored
+runs. Each run contributes its fastest continuous stretch of every distance it
+covers, found in its Garmin time series, so a 6 km run also gives a 5K effort. A
+run within 0.1 km of a distance can count as a whole. A distance no run is long
+enough for stays empty. For a longer run without a usable time series, the
+shorter-distance effort is unavailable. Median heart rate uses the available
+heart rates of the individual runs' fastest efforts.
+
+A run's details are fetched from Garmin once and its efforts are kept in
+`engine_run_efforts`, so the first update makes one request for each run of
+about 5 km or more. Runs that fail are retried on the next update.
+
+### Plans
+
 `POST /api/engine/plan/end` ends the current plan. A goal requires a saved
 fitness profile. An athlete has one active plan, and it keeps the strategy
-selections made when it was created; the fitness profile uses current settings.
-Resync and completion first sync Garmin. A failed resync is not recorded, so
-the next load retries it.
+selections made when it was created. Resync and completion first sync Garmin. A
+failed resync is not recorded, so the next load retries it.
 
-Data is stored in `engine_fitness_profiles` (with one row per race timing in
+Data is stored in `engine_fitness_profiles` (with one row per distance in
 `engine_fitness_race_timings`), `engine_plans` (with its schedule in
 `engine_plan_weeks` and `engine_plan_sessions`), and
 `engine_plan_resyncs`, which only records the weeks already resynced; resync

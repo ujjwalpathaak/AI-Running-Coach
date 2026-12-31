@@ -18,8 +18,7 @@ import com.runningcoach.engine.completion.CompletionReport;
 import com.runningcoach.engine.completion.PlanCompletionInput;
 import com.runningcoach.engine.completion.PlanCompletionStrategy;
 import com.runningcoach.engine.fitnessprofile.FitnessProfile;
-import com.runningcoach.engine.fitnessprofile.FitnessProfileInput;
-import com.runningcoach.engine.fitnessprofile.FitnessProfileStrategy;
+import com.runningcoach.engine.fitnessprofile.FitnessProfileService;
 import com.runningcoach.engine.goalfeasibility.Goal;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityInput;
 import com.runningcoach.engine.goalfeasibility.GoalFeasibilityStrategy;
@@ -43,8 +42,11 @@ public class EngineOrchestrator {
 	private final EngineRepository repository;
 	private final GarminRunsService garmin;
 
+	private final FitnessProfileService fitness;
+
 	public EngineOrchestrator(StrategyRegistry registry, StrategySettingsService settings,
-			EngineRepository repository, GarminRunsService garmin) {
+			EngineRepository repository, GarminRunsService garmin, FitnessProfileService fitness) {
+		this.fitness = fitness;
 		this.registry = registry;
 		this.settings = settings;
 		this.repository = repository;
@@ -54,15 +56,9 @@ public class EngineOrchestrator {
 	/** Trigger: once a day from the dashboard, or its update button. */
 	public FitnessRefresh refreshFitnessProfile(AthleteSession session) {
 		SyncedRuns synced = syncRuns(session);
-		Outcome<FitnessProfile> outcome = strategy(FitnessProfileStrategy.class, EngineStage.FITNESS_PROFILE,
-				settings.snapshot(session.athleteId))
-				.execute(new FitnessProfileInput(synced.runs(), LocalDate.now(ZoneOffset.UTC)));
-		if (outcome.error() == null) {
-			repository.saveProfile(session.athleteId, outcome.value());
-		} else {
-			repository.deleteProfile(session.athleteId);
-		}
-		return new FitnessRefresh(outcome.value(), outcome.error(), synced.error());
+		FitnessProfileService.Result result = fitness.build(session.athleteId, synced.runs());
+		repository.saveProfile(session.athleteId, result.profile());
+		return new FitnessRefresh(result.profile(), synced.error() != null ? synced.error() : result.error());
 	}
 
 	/** Trigger: a new goal. An accepted goal goes straight on to the initial plan. */
@@ -133,8 +129,9 @@ public class EngineOrchestrator {
 
 	private void complete(AthleteSession session, SavedPlan plan, LocalDate today) {
 		SyncedRuns synced = requireSyncedRuns(session);
-		FitnessProfile current = strategy(FitnessProfileStrategy.class, EngineStage.FITNESS_PROFILE, plan.strategies())
-				.execute(new FitnessProfileInput(synced.runs(), today)).value();
+		FitnessProfileService.Result result = fitness.build(session.athleteId, synced.runs());
+		if (result.error() != null) throw new IllegalStateException(result.error());
+		FitnessProfile current = result.profile();
 		repository.saveCompletion(plan.id(), new CompletionReport(plan.startingProfile(), current,
 				strategy(PlanCompletionStrategy.class, EngineStage.PLAN_COMPLETION, plan.strategies())
 						.execute(new PlanCompletionInput(plan, current, since(synced.runs(), plan), today))));
@@ -184,7 +181,7 @@ public class EngineOrchestrator {
 	}
 
 	private record SyncedRuns(List<Run> runs, String error) {}
-	public record FitnessRefresh(FitnessProfile profile, String error, String syncError) {}
+	public record FitnessRefresh(FitnessProfile profile, String syncError) {}
 	public record PlanSync(SavedPlan plan, String resyncError, String completionError) {}
 
 	public static class PlanRejectedException extends RuntimeException {

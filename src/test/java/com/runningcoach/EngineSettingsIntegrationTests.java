@@ -67,21 +67,21 @@ class EngineSettingsIntegrationTests {
 	void savesPerAthleteAndRejectsInvalidOrUntrustedUpdates() throws Exception {
 		mvc.perform(get("/api/engine/settings")).andExpect(status().isUnauthorized());
 		mvc.perform(get("/api/engine/settings").cookie(first)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.stages.length()").value(5))
-				.andExpect(jsonPath("$.stages[2].selected").value("standard"))
-				.andExpect(jsonPath("$.stages[2].options.length()").value(2))
-				.andExpect(jsonPath("$.stages[2].options[0].implemented").value(false));
+				.andExpect(jsonPath("$.stages.length()").value(4))
+				.andExpect(jsonPath("$.stages[1].selected").value("standard"))
+				.andExpect(jsonPath("$.stages[1].options.length()").value(2))
+				.andExpect(jsonPath("$.stages[1].options[0].implemented").value(false));
 		String choices = """
-				{"selections":{"FITNESS_PROFILE":"standard","GOAL_FEASIBILITY":"standard",
+				{"selections":{"GOAL_FEASIBILITY":"standard",
 				"INITIAL_PLAN":"alternative","PLAN_RESYNC":"standard","PLAN_COMPLETION":"standard"}}
 				""";
 		mvc.perform(put("/api/engine/settings").cookie(first).contentType(MediaType.APPLICATION_JSON).content(choices))
 				.andExpect(status().isForbidden());
 		mvc.perform(put("/api/engine/settings").cookie(first).header("Origin", "http://localhost:5173")
 				.contentType(MediaType.APPLICATION_JSON).content(choices))
-				.andExpect(status().isOk()).andExpect(jsonPath("$.stages[2].selected").value("alternative"));
+				.andExpect(status().isOk()).andExpect(jsonPath("$.stages[1].selected").value("alternative"));
 		mvc.perform(get("/api/engine/settings").cookie(second)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.stages[2].selected").value("standard"));
+				.andExpect(jsonPath("$.stages[1].selected").value("standard"));
 		mvc.perform(put("/api/engine/settings").cookie(first).header("Origin", "http://localhost:5173")
 				.contentType(MediaType.APPLICATION_JSON).content(choices.replace("alternative", "missing")))
 				.andExpect(status().isBadRequest());

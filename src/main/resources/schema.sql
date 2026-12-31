@@ -32,22 +32,28 @@ CREATE TABLE IF NOT EXISTS engine_strategy_settings (
 
 CREATE TABLE IF NOT EXISTS engine_fitness_profiles (
   athlete_id UUID PRIMARY KEY REFERENCES athletes(id) ON DELETE CASCADE,
-  current_pace_sec_per_km INTEGER NOT NULL,
-  longest_run_km DOUBLE PRECISION NOT NULL,
-  typical_session_km DOUBLE PRECISION NOT NULL,
-  source_run_ids TEXT[] NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- One row per distance bucket; the columns are empty until a run is long enough.
 CREATE TABLE IF NOT EXISTS engine_fitness_race_timings (
   athlete_id UUID NOT NULL REFERENCES engine_fitness_profiles(athlete_id) ON DELETE CASCADE,
   label TEXT NOT NULL,
-  statistic TEXT NOT NULL CHECK (statistic IN ('MEDIAN', 'BEST')),
-  distance_km DOUBLE PRECISION NOT NULL,
-  time_sec INTEGER NOT NULL,
-  pace_sec_per_km INTEGER NOT NULL,
+  best_time_sec INTEGER,
+  best_avg_hr SMALLINT,
+  median_time_sec INTEGER,
+  median_avg_hr SMALLINT,
+  PRIMARY KEY (athlete_id, label)
+);
+
+-- The fastest stretch of each distance within each run, so a run is only fetched from Garmin once.
+CREATE TABLE IF NOT EXISTS engine_run_efforts (
+  athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL,
+  distance TEXT NOT NULL,
+  time_sec INTEGER,
   avg_hr SMALLINT,
-  PRIMARY KEY (athlete_id, label, statistic)
+  PRIMARY KEY (athlete_id, run_id, distance)
 );
 
 CREATE TABLE IF NOT EXISTS engine_plans (

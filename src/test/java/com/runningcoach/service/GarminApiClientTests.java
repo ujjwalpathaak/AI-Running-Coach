@@ -13,6 +13,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import com.runningcoach.dto.garmin.GarminRunResponse;
+import com.runningcoach.engine.fitnessprofile.RunSample;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -136,6 +137,36 @@ class GarminApiClientTests {
 				.andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
 		List<GarminRunResponse> runs = client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02"));
 		assertEquals(List.of("1", "2", "3", "4"), runs.stream().map(run -> run.id).toList());
+		server.verify();
+	}
+
+	@Test
+	void readsSamplesUsingTheMetricDescriptors() {
+		String url = "http://localhost/activity-service/activity/42/details?maxChartSize=5000&maxPolylineSize=0";
+		String body = """
+				{"metricDescriptors":[{"metricsIndex":2,"key":"sumDistance"},{"metricsIndex":0,"key":"directHeartRate"},
+				{"metricsIndex":1,"key":"sumDuration"}],"activityDetailMetrics":[
+				{"metrics":[140.4,5,20]},[null,9,40],{"metrics":[150,10,null]},{"metrics":[null,11,45]}]}
+				""";
+		server.expect(requestTo(url)).andExpect(header("Authorization", "Bearer token"))
+				.andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+		assertEquals(List.of(new RunSample(20, 5, 140), new RunSample(40, 9, null), new RunSample(45, 11, null)),
+				client.getSamples("token", "42"));
+		server.verify();
+	}
+
+	@Test
+	void rejectsMissingOrUnavailableDetails() {
+		String url = "http://localhost/activity-service/activity/42/details?maxChartSize=5000&maxPolylineSize=0";
+		server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+		server.expect(requestTo(url)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(url)).andRespond(withSuccess("""
+				{"metricDescriptors":[{"key":"sumDistance"},{"key":"sumDuration"}],
+				 "activityDetailMetrics":[{"metrics":[null,null]}]}
+				""", MediaType.APPLICATION_JSON));
+		assertThrows(GarminApiClient.GarminApiException.class, () -> client.getSamples("token", "42"));
+		assertThrows(GarminApiClient.GarminApiException.class, () -> client.getSamples("token", "42"));
+		assertThrows(GarminApiClient.GarminApiException.class, () -> client.getSamples("token", "42"));
 		server.verify();
 	}
 
