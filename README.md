@@ -34,6 +34,10 @@ is disconnected or a sync fails, and reports sync failures in `syncError`.
 It requests Garmin's running category and shows running and treadmill
 activities; previously saved activities of other types remain stored but hidden.
 Run details and cache operations still use Node.js.
+Garmin's GMT timestamp or an offset-bearing timestamp is converted to UTC. If a
+running activity has only an ambiguous local timestamp, the sync reports an
+error and retains the previously saved runs instead of guessing its UTC day.
+Previously saved timestamps are not rewritten.
 Garmin endpoints use `@RequireSession`; `/api/health` remains public. The session
 interceptor supplies the authenticated athlete to annotated endpoints. New
 endpoints must also use `@RequireSession` when they require authentication.
@@ -186,6 +190,10 @@ failed resync or completion is not recorded, so the next load retries it.
 
 ### Weekly resync: Weekly Consistency
 
+The resync contract supplies both all stored running activities and the subset
+since plan creation, so a strategy can reuse the selected initial-plan strategy
+with its own history window.
+
 The first dashboard load in a UTC week after the plan's creation week syncs
 Garmin and compares the previous Monday–Sunday's recorded running distance
 with its scheduled distance. Every recorded run counts, including runs on rest
@@ -216,7 +224,11 @@ profile with a freshly calculated profile for best and median results at each
 distance. The dashboard shows time, pace, and available heart rate, including
 new or unavailable results. Both snapshots use all stored runs, not only runs
 during the plan; differences are not proof that the plan caused them. The
-assessment is saved once on the first dashboard load from race eve onward.
+assessment is saved once on the first dashboard load from race eve onward. Only
+runs starting before race day at 00:00 UTC are included, even if the assessment
+is generated later. An assessment generated during race eve uses the runs
+available at that moment, not runs recorded later that day. Previously saved
+assessments are not recalculated.
 
 Data is stored in `engine_fitness_profiles` (with one row per distance in
 `engine_fitness_race_timings`), `engine_plans` (with its schedule in

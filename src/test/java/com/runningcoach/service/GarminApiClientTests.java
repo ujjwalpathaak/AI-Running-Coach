@@ -141,6 +141,38 @@ class GarminApiClientTests {
 	}
 
 	@Test
+	void convertsOffsetTimesAndAcceptsNaiveGmtTimes() {
+		server.expect(requestTo(TOKEN_URL)).andRespond(withSuccess("token", MediaType.TEXT_PLAIN));
+		String gmt = activity(1, "running", 5000, 1800)
+				.replace("\"2026-01-01T10:00:00Z\"", "\"2026-01-02 00:30:00\"");
+		String offset = activity(2, "running", 5000, 1800)
+				.replace("\"startTimeGMT\":\"2026-01-01T10:00:00Z\"",
+						"\"startTimeLocal\":\"2026-01-02T00:30:00+05:30\"");
+		String fallback = activity(3, "running", 5000, 1800)
+				.replace("\"startTimeGMT\":\"2026-01-01T10:00:00Z\"",
+						"\"startTimeLocal\":\"2026-01-02 00:30:00\",\"beginTimestamp\":\"2026-01-01T19:00:00Z\"");
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=0&activityType=running"))
+				.andRespond(withSuccess("[" + gmt + "," + offset + "," + fallback + "]", MediaType.APPLICATION_JSON));
+		List<GarminRunResponse> runs = client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02"));
+		assertEquals(List.of("2026-01-02T00:30:00.000Z", "2026-01-01T19:00:00.000Z",
+				"2026-01-01T19:00:00.000Z"), runs.stream().map(run -> run.startTime).toList());
+	}
+
+	@Test
+	void reportsLocalTimeWithoutOffsetInsteadOfGuessingUtc() {
+		server.expect(requestTo(TOKEN_URL)).andRespond(withSuccess("token", MediaType.TEXT_PLAIN));
+		String local = activity(1, "running", 5000, 1800)
+				.replace("\"startTimeGMT\":\"2026-01-01T10:00:00Z\"",
+						"\"startTimeLocal\":\"2026-01-02 00:30:00\"");
+		server.expect(requestTo("http://localhost/activitylist-service/activities/search/activities"
+				+ "?startDate=2026-01-01&endDate=2026-01-02&limit=50&start=0&activityType=running"))
+				.andRespond(withSuccess("[" + local + "]", MediaType.APPLICATION_JSON));
+		assertThrows(GarminApiClient.GarminTimestampException.class,
+				() -> client.getRuns("key", LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-02")));
+	}
+
+	@Test
 	void readsSamplesUsingTheMetricDescriptors() {
 		String url = "http://localhost/activity-service/activity/42/details?maxChartSize=5000&maxPolylineSize=0";
 		String body = """

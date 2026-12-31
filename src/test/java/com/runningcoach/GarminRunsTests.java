@@ -125,6 +125,20 @@ class GarminRunsTests {
 	}
 
 	@Test
+	void warnsAboutAmbiguousLocalTimesWithoutSavingPartialSync() throws Exception {
+		when(connections.findEncryptedKey(athlete)).thenReturn(Optional.of("encrypted"));
+		when(encryption.decrypt("encrypted")).thenReturn("key");
+		when(runs.list(athlete)).thenReturn(List.of(run("saved", "2026-02-01")));
+		when(client.getRuns(anyString(), any(), any())).thenThrow(new GarminApiClient.GarminTimestampException());
+		mvc.perform(get("/api/garmin/runs").cookie(cookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.runs[0].id").value("saved"))
+				.andExpect(jsonPath("$.syncError").value(
+						"Could not sync Garmin activities: an activity has no usable UTC timestamp."));
+		verify(runs, never()).save(any(), any());
+	}
+
+	@Test
 	void initialSyncUsesNinetyDayLookbackAndInvalidatesSharedCaches() throws Exception {
 		when(connections.findEncryptedKey(athlete)).thenReturn(Optional.of("encrypted"));
 		when(encryption.decrypt("encrypted")).thenReturn("key");

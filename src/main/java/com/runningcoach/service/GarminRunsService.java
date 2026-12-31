@@ -19,6 +19,7 @@ import com.runningcoach.model.AthleteSession;
 import com.runningcoach.repository.GarminRepository;
 import com.runningcoach.repository.GarminRunRepository;
 import com.runningcoach.service.GarminApiClient.GarminApiException;
+import com.runningcoach.service.GarminApiClient.GarminTimestampException;
 
 @Service
 public class GarminRunsService {
@@ -62,6 +63,9 @@ public class GarminRunsService {
 					cache.delete("garmin:" + session.athleteId + ":stored-runs");
 				}
 				stored = supportedRuns(runs.list(session.athleteId));
+			} catch (GarminTimestampException ex) {
+				log.warn("Garmin activity sync failed for athlete {}: {}", session.athleteId, ex.getMessage());
+				syncError = "Could not sync Garmin activities: an activity has no usable UTC timestamp.";
 			} catch (GarminApiException ex) {
 				log.warn("Garmin activity sync failed for athlete {}: {}", session.athleteId, ex.getMessage());
 				syncError = "Could not sync Garmin activities. Please try again.";

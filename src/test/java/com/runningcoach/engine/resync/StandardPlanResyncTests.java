@@ -51,7 +51,7 @@ class StandardPlanResyncTests {
 						new PlanSchedule.Session(MONDAY.plusDays(1), "quality", "Intervals",
 								"5 x 3 minutes", 8.0, 285)))));
 		SavedPlan plan = new SavedPlan(null, null, null, null, schedule, null, null, null);
-		PlanResyncResult result = strategy.execute(new PlanResyncInput(plan, List.of(), null, MONDAY, null));
+		PlanResyncResult result = strategy.execute(new PlanResyncInput(plan, List.of(), List.of(), null, MONDAY, null));
 		PlanSchedule.Session adjusted = result.schedule().weeks().get(1).sessions().getFirst();
 		assertEquals("easy", adjusted.type());
 		assertEquals(null, adjusted.targetPaceSecPerKm());
@@ -68,7 +68,7 @@ class StandardPlanResyncTests {
 				new PlanSchedule.Week(3, MONDAY.plusWeeks(1), "taper",
 						List.of(session(MONDAY.plusWeeks(1), 6.5)))));
 		SavedPlan plan = new SavedPlan(null, null, null, null, schedule, null, null, null);
-		return strategy.execute(new PlanResyncInput(plan, runs, null, MONDAY, null));
+		return strategy.execute(new PlanResyncInput(plan, runs, runs, null, MONDAY, null));
 	}
 
 	private static PlanSchedule.Session session(LocalDate date, Double distance) {

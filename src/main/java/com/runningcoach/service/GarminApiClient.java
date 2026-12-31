@@ -225,15 +225,23 @@ public class GarminApiClient {
 		if (name == null) name = "Untitled activity";
 
 		String id = text(first(raw, "activityId", "activityIdEncoded"));
-		String date = text(first(raw, "startTimeGMT", "startTimeLocal", "beginTimestamp"));
 		Double meters = number(first(raw, "distance", "distanceInMeters"));
 		Double seconds = number(first(raw, "duration", "elapsedDuration"));
 		Double heartRate = number(first(raw, "averageHR", "avgHR"));
-		Instant start = parseTime(date);
+		Instant start = parseTime(text(raw.get("startTimeGMT")), true);
+		if (start == null) start = parseTime(text(raw.get("beginTimestamp")), false);
+		if (start == null) start = parseTime(text(raw.get("startTimeLocal")), false);
 		double km = meters == null ? 0 : Math.round(meters / 10) / 100.0;
 		long duration = seconds == null ? 0 : Math.round(seconds);
-		if (id == null || id.isBlank() || start == null || km <= 0 || km >= 100000
+		if (id == null || id.isBlank() || km <= 0 || km >= 100000
 				|| duration <= 0 || duration > Integer.MAX_VALUE) {
+			log.warn("Skipping Garmin activity with missing or invalid required fields");
+			return null;
+		}
+		if (start == null && text(raw.get("startTimeLocal")) != null) {
+			throw new GarminTimestampException();
+		}
+		if (start == null) {
 			log.warn("Skipping Garmin activity with missing or invalid required fields");
 			return null;
 		}
@@ -277,20 +285,28 @@ public class GarminApiClient {
 		}
 	}
 
-	private static Instant parseTime(String value) {
+	private static Instant parseTime(String value, boolean assumeUtc) {
 		if (value == null) return null;
+		String normalized = value.replace(' ', 'T');
 		try {
-			return Instant.parse(value);
+			return Instant.parse(normalized);
 		} catch (DateTimeParseException ex) {
 			try {
-				return OffsetDateTime.parse(value).toInstant();
+				return OffsetDateTime.parse(normalized).toInstant();
 			} catch (DateTimeParseException ignored) {
+				if (!assumeUtc) return null;
 				try {
-					return LocalDateTime.parse(value.replace(' ', 'T')).toInstant(ZoneOffset.UTC);
+					return LocalDateTime.parse(normalized).toInstant(ZoneOffset.UTC);
 				} catch (DateTimeParseException invalid) {
 					return null;
 				}
 			}
+		}
+	}
+
+	public static class GarminTimestampException extends GarminApiException {
+		public GarminTimestampException() {
+			super(502, "A Garmin activity has no usable UTC timestamp.", null);
 		}
 	}
 

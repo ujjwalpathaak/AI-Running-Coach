@@ -235,6 +235,50 @@ class TrainingFlowIntegrationTests {
 	}
 
 	@Test
+	void excludesRaceDayAndLaterRunsFromLateCompletion() throws Exception {
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		jdbc.update("INSERT INTO engine_strategy_settings VALUES (?, 'INITIAL_PLAN', 'test')", athleteId);
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk());
+		LocalDate race = LocalDate.now(ZoneOffset.UTC);
+		jdbc.update("UPDATE engine_plans SET race_date = ?", race);
+		when(garmin.getRuns(any(), any(), any())).thenReturn(List.of(
+				new GarminRunResponse("before", "Before", race.minusDays(1).atTime(23, 59, 59)
+						.toInstant(ZoneOffset.UTC).toString(), 5, 1400, 280.0, 155, "running"),
+				new GarminRunResponse("race", "Race", race.atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
+						5, 1000, 200.0, 160, "running"),
+				new GarminRunResponse("after", "After", race.plusDays(1).atStartOfDay()
+						.toInstant(ZoneOffset.UTC).toString(), 5, 900, 180.0, 160, "running")));
+		when(garmin.getSamples("token", "before")).thenReturn(List.of(new RunSample(5000, 1400, 155)));
+		clearInvocations(garmin);
+
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.completionError").value(nullValue()))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[0].startTimeSec").value(1500))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[0].currentTimeSec").value(1400))
+				.andExpect(jsonPath("$.plan.completion.assessment.improvements[1].currentTimeSec").value(1450));
+		verify(garmin, never()).getSamples("token", "race");
+		verify(garmin, never()).getSamples("token", "after");
+	}
+
+	@Test
+	void suppliesOlderStoredRunsAlongsideProgressToResyncStrategies() throws Exception {
+		choose("test");
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		send("/api/engine/goals", goal("Race", 30)).andExpect(status().isOk());
+		jdbc.update("UPDATE engine_plans SET created_at = NOW() - interval '8 days'");
+		jdbc.update("""
+				INSERT INTO run_activities (athlete_id, external_activity_id, name, activity_type,
+				  start_time, distance_km, duration_sec)
+				VALUES (?, 'older', 'Older run', 'running', NOW() - interval '20 days', 5, 1800)
+				""", athleteId);
+		send("/api/engine/plan/sync", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.resyncHistory[0].plannedDistanceKm").value(3))
+				.andExpect(jsonPath("$.resyncHistory[0].actualDistanceKm").value(2));
+	}
+
+	@Test
 	void resyncsAndRecordsChangesOnceAfterRetryingFailedGarminSync() throws Exception {
 		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
 		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
@@ -348,7 +392,8 @@ class TrainingFlowIntegrationTests {
 		PlanResyncStrategy resync() {
 			class Strategy extends Fake<PlanResyncInput, PlanResyncResult> implements PlanResyncStrategy {
 				@Override public PlanResyncResult execute(PlanResyncInput input) {
-					return new PlanResyncResult(schedule("resynced"), 10.0, 5.0, 20,
+					return new PlanResyncResult(schedule("resynced"), (double) input.allStoredRuns().size(),
+							(double) input.runsSincePlanStart().size(), 20,
 							List.of(new PlanResyncResult.Change(input.today(), 10.0, 8.0, "Adjusted")));
 				}
 			}

@@ -135,23 +135,26 @@ public class EngineOrchestrator {
 	}
 
 	private void resync(AthleteSession session, SavedPlan plan, LocalDate today) {
-		List<Run> progress = since(requireSyncedRuns(session).runs(), plan);
+		List<Run> allRuns = requireSyncedRuns(session).runs();
+		List<Run> progress = since(allRuns, plan);
 		InitialPlanStrategy initialPlan = strategy(InitialPlanStrategy.class, EngineStage.INITIAL_PLAN,
 				plan.strategies());
 		LocalDate lastWeek = repository.lastResyncWeek(plan.id()).orElse(null);
 		repository.saveResync(plan, today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)), lastWeek,
 				strategy(PlanResyncStrategy.class, EngineStage.PLAN_RESYNC, plan.strategies())
-						.execute(new PlanResyncInput(plan, progress, lastWeek, today, initialPlan)));
+						.execute(new PlanResyncInput(plan, allRuns, progress, lastWeek, today, initialPlan)));
 	}
 
 	private void complete(AthleteSession session, SavedPlan plan, LocalDate today) {
 		SyncedRuns synced = requireSyncedRuns(session);
-		FitnessProfileService.Result result = fitness.build(session.athleteId, synced.runs());
+		Instant raceStart = plan.goal().raceDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+		List<Run> beforeRace = synced.runs().stream().filter(run -> run.startTime().isBefore(raceStart)).toList();
+		FitnessProfileService.Result result = fitness.build(session.athleteId, beforeRace);
 		if (result.error() != null) throw new IllegalStateException(result.error());
 		FitnessProfile current = result.profile();
 		repository.saveCompletion(plan.id(), new CompletionReport(plan.startingProfile(), current,
 				strategy(PlanCompletionStrategy.class, EngineStage.PLAN_COMPLETION, plan.strategies())
-						.execute(new PlanCompletionInput(plan, current, since(synced.runs(), plan), today))));
+						.execute(new PlanCompletionInput(plan, current, since(beforeRace, plan), today))));
 	}
 
 	// A failed step must not hide the saved plan. Nothing is recorded, so the next load retries it.
