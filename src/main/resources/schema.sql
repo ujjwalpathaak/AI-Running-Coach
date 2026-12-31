@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS garmin_connections (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS gemini_connections (
+  athlete_id UUID PRIMARY KEY REFERENCES athletes(id) ON DELETE CASCADE,
+  encrypted_api_key TEXT NOT NULL,
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS engine_strategy_settings (
   athlete_id UUID NOT NULL REFERENCES athletes(id) ON DELETE CASCADE,
   stage TEXT NOT NULL,

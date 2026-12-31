@@ -46,7 +46,7 @@ Garmin request and response DTOs are in `src/main/java/com/runningcoach/dto/garm
 Spring verifies the Garmin key and stores it using the same AES-256-GCM format
 as Node.js. Configure the same `GARMIN_KEY_ENCRYPTION_KEY` for both applications.
 The shared `SecretEncryptionService` can also encrypt other application secrets;
-it currently uses the same `GARMIN_KEY_ENCRYPTION_KEY` configuration.
+Gemini uses the same encryption mechanism with its own separate key configuration.
 Redis must be available to connect, disconnect, or sync fetched runs,
 so shared caches can be invalidated; otherwise the operation returns HTTP 503.
 `CacheService` provides reusable deletion of exact Redis keys. Garmin run keys
@@ -55,6 +55,54 @@ are not cleared by prefix when connecting or disconnecting.
 For development, Spring's Garmin endpoints allow credentialed requests from any
 origin. This is unsafe for production: restrict origins and restore CSRF
 protection before deploying. Node.js continues to use `CLIENT_ORIGINS`.
+
+## Read-only AI coach
+
+Set a separate 32-byte hexadecimal secret in the Spring process environment:
+
+```bash
+export GEMINI_KEY_ENCRYPTION_KEY=replace_with_64_hex_characters
+# Optional; use a Gemini model available to the user's API key.
+export GEMINI_MODEL=gemini-helium
+```
+
+Keep the encryption key in a secret manager and do not commit it. Changing or
+losing it makes previously stored Gemini keys unreadable; users must reconnect.
+Spring creates the `gemini_connections` table when initializing its schema.
+The AI Coach page lets each signed-in athlete verify, replace, or remove their
+own Gemini API key. Verification sends Google a short test request and may incur
+charges. Disconnecting removes the local encrypted key but does not revoke it
+at Google.
+
+The chat uses the Gemini Developer API and reads only the signed-in athlete's
+saved training data. It does not sync Garmin, resync a plan, or modify workouts.
+The UI requires consent to send the question, selected context (which may
+include heart rate), and up to six previous chat messages (each limited to
+3,000 characters) to Google. Google's
+[Gemini API terms](https://ai.google.dev/gemini-api/terms) and the user's
+account determine data handling and charges. The app does not save conversations.
+Answers can be wrong and are not medical advice.
+
+General questions include the saved goal and fitness profile, up to three
+recent resyncs, runs from the past 28 days, and workouts for the next 14 days.
+The user may select a UTC date range of at most 366 days instead. At most 100
+individual runs and 100 sessions are sent; a run count and total distance cover
+the whole selected run range. Workout, resync, and run shortcuts send only the
+selected relevant records. The response identifies the records supplied.
+Large requests are rejected rather than silently truncating context beyond
+these stated limits. Stored data may be stale.
+
+`GET`, `PUT`, and `DELETE /api/engine/ai/connection` manage the connection;
+`POST /api/engine/ai/chat` requires explicit consent. Gemini requests time out
+after 30 seconds; key verification and chat each have a five-second per-athlete,
+per-process cooldown. A shared limiter is needed for multi-instance deployments.
+The client does not retry failed Gemini requests automatically.
+
+To run the AI PostgreSQL integration test against the configured test database:
+
+```bash
+AI_INTEGRATION_TEST=true ./mvnw -Dtest=AiCoachIntegrationTests test
+```
 
 ## Google sign-in
 

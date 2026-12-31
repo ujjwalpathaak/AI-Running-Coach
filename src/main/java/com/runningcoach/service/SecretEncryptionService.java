@@ -12,6 +12,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -20,10 +21,17 @@ public class SecretEncryptionService {
 	private static final int NONCE_BYTES = 12;
 	private static final int TAG_BYTES = 16;
 	private final String configuredKey;
+	private final String configurationName;
 	private final SecureRandom random = new SecureRandom();
 
+	@Autowired
 	public SecretEncryptionService(@Value("${GARMIN_KEY_ENCRYPTION_KEY:}") String configuredKey) {
+		this(configuredKey, "GARMIN_KEY_ENCRYPTION_KEY");
+	}
+
+	public SecretEncryptionService(String configuredKey, String configurationName) {
 		this.configuredKey = configuredKey.trim();
+		this.configurationName = configurationName;
 	}
 
 	public static String hashToken(String token) {
@@ -72,14 +80,14 @@ public class SecretEncryptionService {
 			cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
 			return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
 		} catch (GeneralSecurityException ex) {
-			throw new IllegalStateException("Could not decrypt the stored secret. Check GARMIN_KEY_ENCRYPTION_KEY.", ex);
+			throw new IllegalStateException("Could not decrypt the stored secret. Check " + configurationName + ".", ex);
 		}
 	}
 
 	private byte[] key() {
 		if (!configuredKey.matches("[a-fA-F0-9]{64}")) {
 			throw new MissingEncryptionKeyException(
-					"Secret encryption is not configured. Set GARMIN_KEY_ENCRYPTION_KEY to a 32-byte hex secret.");
+					"Secret encryption is not configured. Set " + configurationName + " to a 32-byte hex secret.");
 		}
 		return HexFormat.of().parseHex(configuredKey);
 	}
