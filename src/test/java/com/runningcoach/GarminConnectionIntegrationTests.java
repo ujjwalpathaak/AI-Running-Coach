@@ -83,6 +83,11 @@ class GarminConnectionIntegrationTests {
 				ON COMMIT DROP
 				""");
 		jdbc.execute("""
+				CREATE TEMP TABLE engine_fitness_profiles
+				(athlete_id uuid PRIMARY KEY, last_successful_refresh_date date)
+				ON COMMIT DROP
+				""");
+		jdbc.execute("""
 				CREATE TEMP TABLE run_activities (
 				  id text PRIMARY KEY DEFAULT gen_random_uuid()::text, athlete_id uuid NOT NULL,
 				  external_activity_id text NOT NULL, name text NOT NULL, activity_type text NOT NULL,
@@ -144,6 +149,8 @@ class GarminConnectionIntegrationTests {
 		String fitnessKey = "fitness-widget:" + sha256(subject);
 		jdbc.update("INSERT INTO athletes (id, google_subject, name) VALUES (?, ?, ?)", athleteId, subject, "Runner");
 		jdbc.update("INSERT INTO auth_sessions VALUES (?, ?, NOW() + interval '1 day')", sha256(token), athleteId);
+		jdbc.update("INSERT INTO engine_fitness_profiles (athlete_id, last_successful_refresh_date) VALUES (?, CURRENT_DATE)",
+				athleteId);
 		when(client.requestToken("test-key")).thenReturn("test-token");
 		try {
 			AthleteSession session = auth.authenticate(token).orElseThrow();
@@ -152,6 +159,8 @@ class GarminConnectionIntegrationTests {
 			redis.opsForValue().set(runKey, "cached");
 			redis.opsForValue().set(fitnessKey, "cached");
 			connections.connect(session, "test-key");
+			assertNull(jdbc.queryForObject("SELECT last_successful_refresh_date FROM engine_fitness_profiles WHERE athlete_id = ?",
+					java.time.LocalDate.class, athleteId));
 			assertTrue(connections.status(session).connected);
 			String encrypted = jdbc.queryForObject(
 					"SELECT encrypted_api_key FROM garmin_connections WHERE athlete_id = ?", String.class, athleteId);
@@ -161,7 +170,11 @@ class GarminConnectionIntegrationTests {
 			assertNull(redis.opsForValue().get(fitnessKey));
 			redis.opsForValue().set(garminKey, "cached");
 			redis.opsForValue().set(fitnessKey, "cached");
+			jdbc.update("UPDATE engine_fitness_profiles SET last_successful_refresh_date = CURRENT_DATE WHERE athlete_id = ?",
+					athleteId);
 			assertTrue(connections.disconnect(session));
+			assertNull(jdbc.queryForObject("SELECT last_successful_refresh_date FROM engine_fitness_profiles WHERE athlete_id = ?",
+					java.time.LocalDate.class, athleteId));
 			assertFalse(connections.status(session).connected);
 			assertNull(redis.opsForValue().get(garminKey));
 			assertEquals("cached", redis.opsForValue().get(runKey));

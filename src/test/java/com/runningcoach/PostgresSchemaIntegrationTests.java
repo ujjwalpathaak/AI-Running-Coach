@@ -52,6 +52,10 @@ class PostgresSchemaIntegrationTests {
 				""", Integer.class, schema));
 
 		jdbc.update("INSERT INTO athletes (google_subject, name) VALUES (?, ?)", "test-subject", "Test");
+		jdbc.update("""
+				INSERT INTO engine_fitness_profiles (athlete_id)
+				SELECT id FROM athletes WHERE google_subject = 'test-subject'
+				""");
 		UUID planId = jdbc.queryForObject("""
 				INSERT INTO engine_plans (athlete_id, title, race_distance_km, target_time_sec, race_date,
 				  running_days_per_week, target_pace_sec_per_km, distance_gap_km, pace_gap_sec_per_km,
@@ -65,8 +69,14 @@ class PostgresSchemaIntegrationTests {
 				ALTER TABLE engine_plan_resyncs DROP COLUMN planned_distance_km,
 				  DROP COLUMN actual_distance_km, DROP COLUMN reduction_percent
 				""");
+		jdbc.execute("ALTER TABLE engine_fitness_profiles DROP COLUMN last_successful_refresh_date");
 		startWithSchema(testDataSource);
 		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM athletes", Integer.class));
+		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM engine_fitness_profiles", Integer.class));
+		assertEquals(1, jdbc.queryForObject("""
+				SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = ?
+				  AND table_name = 'engine_fitness_profiles' AND column_name = 'last_successful_refresh_date'
+				""", Integer.class, schema));
 		assertEquals("kept", jdbc.queryForObject(
 				"SELECT placeholder FROM engine_plan_resyncs WHERE plan_id = ?", String.class, planId));
 		assertEquals(3, jdbc.queryForObject("""

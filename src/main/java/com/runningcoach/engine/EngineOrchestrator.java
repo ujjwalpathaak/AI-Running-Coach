@@ -58,6 +58,7 @@ public class EngineOrchestrator {
 
 	/** Trigger: once a day from the dashboard, or its update button. */
 	public FitnessRefresh refreshFitnessProfile(AthleteSession session) {
+		repository.invalidateProfileRefresh(session.athleteId);
 		SyncedRuns synced = syncRuns(session);
 		FitnessProfileService.Result result = fitness.build(session.athleteId, synced.runs());
 		String error = synced.error() != null ? synced.error() : result.error();

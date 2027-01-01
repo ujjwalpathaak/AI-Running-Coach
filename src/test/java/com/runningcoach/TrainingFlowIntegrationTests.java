@@ -34,6 +34,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.runningcoach.dto.garmin.GarminRunResponse;
 import com.runningcoach.engine.EngineStrategy;
+import com.runningcoach.engine.EngineOrchestrator;
 import com.runningcoach.engine.Outcome;
 import com.runningcoach.engine.completion.PlanAssessment;
 import com.runningcoach.engine.completion.PlanCompletionInput;
@@ -51,9 +52,11 @@ import com.runningcoach.engine.resync.PlanResyncResult;
 import com.runningcoach.engine.resync.PlanResyncStrategy;
 import com.runningcoach.service.GarminApiClient;
 import com.runningcoach.service.SecretEncryptionService;
+import com.runningcoach.model.AthleteSession;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
@@ -76,6 +79,7 @@ class TrainingFlowIntegrationTests {
 	@Autowired DataSource dataSource;
 	@Autowired WebApplicationContext context;
 	@Autowired SecretEncryptionService encryption;
+	@Autowired EngineOrchestrator orchestrator;
 	@MockitoBean GarminApiClient garmin;
 	private MockMvc mvc;
 	private final Cookie cookie = new Cookie("arc_session", "flow-token");
@@ -103,6 +107,61 @@ class TrainingFlowIntegrationTests {
 		when(garmin.getSamples("token", "run-6k"))
 				.thenThrow(new GarminApiClient.GarminApiException(502, "Down", null))
 				.thenReturn(List.of(new RunSample(1000, 420, 120), new RunSample(6000, 1920, 160)));
+	}
+
+	@Test
+	void dailyRefreshStateIsAthleteScopedAndRetriesFailedSyncs() throws Exception {
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.profile").value(nullValue()))
+				.andExpect(jsonPath("$.refreshDue").value(true));
+
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.syncError").isNotEmpty());
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(jsonPath("$.lastSuccessfulRefreshDate").value(nullValue()))
+				.andExpect(jsonPath("$.refreshDue").value(true));
+
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.syncError").value(nullValue()));
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(jsonPath("$.lastSuccessfulRefreshDate").value(LocalDate.now(ZoneOffset.UTC).toString()))
+				.andExpect(jsonPath("$.refreshDue").value(false));
+
+		UUID other = UUID.randomUUID();
+		jdbc.update("INSERT INTO athletes (id, google_subject, name) VALUES (?, 'other-flow', 'Other')", other);
+		jdbc.update("INSERT INTO auth_sessions VALUES (?, ?, NOW() + interval '1 day')",
+				SecretEncryptionService.hashToken("other-token"), other);
+		jdbc.update("INSERT INTO engine_fitness_profiles (athlete_id, last_successful_refresh_date) VALUES (?, ?)",
+				other, LocalDate.now(ZoneOffset.UTC).minusDays(1));
+		mvc.perform(get("/api/engine/fitness-profile").cookie(new Cookie("arc_session", "other-token")))
+				.andExpect(jsonPath("$.refreshDue").value(true));
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(jsonPath("$.refreshDue").value(false));
+
+		when(garmin.getRuns(any(), any(), any()))
+				.thenThrow(new GarminApiClient.GarminApiException(502, "Unavailable", null));
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk())
+				.andExpect(jsonPath("$.syncError").isNotEmpty());
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(jsonPath("$.refreshDue").value(true));
+	}
+
+	@Test
+	void disconnectedOrInterruptedRefreshDoesNotSuppressRetry() throws Exception {
+		jdbc.update("DELETE FROM garmin_connections WHERE athlete_id = ?", athleteId);
+		send("/api/engine/fitness-profile", "").andExpect(status().isOk());
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(jsonPath("$.refreshDue").value(true));
+
+		jdbc.update("INSERT INTO garmin_connections (athlete_id, encrypted_api_key) VALUES (?, ?)",
+				athleteId, encryption.encrypt("test-key"));
+		jdbc.update("UPDATE engine_fitness_profiles SET last_successful_refresh_date = ? WHERE athlete_id = ?",
+				LocalDate.now(ZoneOffset.UTC), athleteId);
+		when(garmin.getRuns(any(), any(), any())).thenThrow(new IllegalStateException("Interrupted refresh"));
+		assertThrows(IllegalStateException.class,
+				() -> orchestrator.refreshFitnessProfile(new AthleteSession(athleteId, "flow", "Flow")));
+		mvc.perform(get("/api/engine/fitness-profile").cookie(cookie))
+				.andExpect(jsonPath("$.refreshDue").value(true));
 	}
 
 	@Test

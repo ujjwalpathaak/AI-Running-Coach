@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS engine_fitness_profiles (
   last_successful_refresh_date DATE
 );
 
+ALTER TABLE engine_fitness_profiles ADD COLUMN IF NOT EXISTS last_successful_refresh_date DATE;
+
 -- One row per distance bucket; the columns are empty until a run is long enough.
 CREATE TABLE IF NOT EXISTS engine_fitness_race_timings (
   athlete_id UUID NOT NULL REFERENCES engine_fitness_profiles(athlete_id) ON DELETE CASCADE,

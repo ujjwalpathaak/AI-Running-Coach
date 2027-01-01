@@ -10,6 +10,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.runningcoach.controller.GarminController;
+import com.runningcoach.engine.EngineRepository;
 import com.runningcoach.model.AthleteSession;
 import com.runningcoach.repository.GarminRepository;
 import com.runningcoach.repository.AuthRepository;
@@ -43,7 +44,7 @@ class GarminStatusTests {
 		repository = mock(GarminRepository.class);
 		authRepository = mock(AuthRepository.class);
 		GarminService service = new GarminService(repository, mock(SecretEncryptionService.class),
-				mock(GarminApiClient.class), mock(CacheService.class));
+				mock(GarminApiClient.class), mock(CacheService.class), mock(EngineRepository.class));
 		mvc = MockMvcBuilders.standaloneSetup(new GarminController(service))
 				.addInterceptors(new SessionAuthenticationInterceptor(
 						new AuthService(authRepository, mock(GoogleIdentityVerifier.class)), new JsonMapper()))

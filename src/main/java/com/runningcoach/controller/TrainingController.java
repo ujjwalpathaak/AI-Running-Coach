@@ -3,6 +3,7 @@ package com.runningcoach.controller;
 import static com.runningcoach.interceptor.SessionAuthenticationInterceptor.ATHLETE_SESSION;
 
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -51,6 +52,8 @@ public class TrainingController {
 		var saved = repository.findSavedProfile(session.athleteId).orElse(null);
 		body.put("profile", saved == null ? null : saved.profile());
 		body.put("lastSuccessfulRefreshDate", saved == null ? null : saved.lastSuccessfulRefreshDate());
+		body.put("refreshDue", saved == null
+				|| !LocalDate.now(ZoneOffset.UTC).equals(saved.lastSuccessfulRefreshDate()));
 		return body;
 	}
 

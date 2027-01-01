@@ -50,6 +50,11 @@ public class EngineRepository {
 
 	public record SavedFitnessProfile(FitnessProfile profile, LocalDate lastSuccessfulRefreshDate) {}
 
+	public void invalidateProfileRefresh(UUID athleteId) {
+		jdbc.update("UPDATE engine_fitness_profiles SET last_successful_refresh_date = NULL WHERE athlete_id = ?",
+				athleteId);
+	}
+
 	private List<FitnessProfile.Distance> findRaceTimings(UUID athleteId) {
 		Map<DistanceBucket, FitnessProfile.Distance> distances = new EnumMap<>(DistanceBucket.class);
 		jdbc.query("""

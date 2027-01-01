@@ -185,6 +185,15 @@ A run's details are fetched from Garmin once and its efforts are kept in
 `engine_run_efforts`, so the first update makes one request for each run of
 about 5 km or more. Runs that fail are retried on the next update.
 
+The dashboard checks `GET /api/engine/fitness-profile` for the saved profile and
+its `refreshDue` status. The last successful refresh date is stored per athlete
+in PostgreSQL and evaluated using the server's UTC date, not browser storage or
+the browser clock. A missing profile, disconnected Garmin, or failed refresh is
+retried on a later dashboard load. Connecting or disconnecting Garmin marks the
+profile for refresh; the manual update button always requests a fresh update.
+Existing databases receive the nullable refresh-date column during schema
+initialization and refresh their profiles once under the new rule.
+
 ### Goal feasibility
 
 The preview validates a nonempty title, positive distance and time, 1–7 running
