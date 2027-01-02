@@ -41,6 +41,7 @@ public class GarminApiClient {
 			"/personalapitoken-service/personal-api/personal-api-key/token";
 	private static final String ACTIVITIES_PATH = "/activitylist-service/activities/search/activities";
 	private static final String DETAILS_PATH = "/activity-service/activity/{id}/details";
+	private static final int MAX_DETAIL_BYTES = 20 * 1024 * 1024;
 	private static final int PAGE_SIZE = 50;
 	private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
 	private final RestClient client;
@@ -95,6 +96,50 @@ public class GarminApiClient {
 			throw new GarminApiException(502, "Garmin token response was empty.", null);
 		}
 		return token;
+	}
+
+	record DetailResponse(int status, JsonNode body) {}
+
+	DetailResponse getDetailJson(String token, String path, String id) {
+		try {
+			return client.get().uri(path, id).header("Authorization", "Bearer " + token)
+					.exchange((request, response) -> {
+						int status = response.getStatusCode().value();
+						if (status < 200 || status >= 300) return new DetailResponse(status, null);
+						byte[] bytes = response.getBody().readNBytes(MAX_DETAIL_BYTES + 1);
+						if (bytes.length > MAX_DETAIL_BYTES) {
+							throw new GarminApiException(502, "Garmin activity response is too large.", null);
+						}
+						try {
+							return new DetailResponse(status, json.readTree(bytes));
+						} catch (JacksonException ex) {
+							throw new GarminApiException(502, "Garmin activity response is invalid.", ex);
+						}
+					});
+		} catch (RestClientException ex) {
+			throw new GarminApiException(502, "Garmin activity request failed.", ex);
+		}
+	}
+
+	byte[] getFitFile(String token, String id) {
+		try {
+			return client.get().uri("/download-service/files/activity/{id}", id)
+					.header("Authorization", "Bearer " + token)
+					.header("Accept", "*/*")
+					.exchange((request, response) -> {
+						int status = response.getStatusCode().value();
+						if (status < 200 || status >= 300) {
+							throw new GarminApiException(502, "Garmin FIT download failed (" + status + ").", null);
+						}
+						byte[] bytes = response.getBody().readNBytes(MAX_DETAIL_BYTES + 1);
+						if (bytes.length > MAX_DETAIL_BYTES) {
+							throw new GarminApiException(502, "Garmin FIT download is too large.", null);
+						}
+						return bytes;
+					});
+		} catch (RestClientException ex) {
+			throw new GarminApiException(502, "Garmin FIT download failed.", ex);
+		}
 	}
 
 	public List<GarminRunResponse> getRuns(String apiKey, LocalDate startDate, LocalDate endDate) {

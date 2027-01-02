@@ -53,6 +53,35 @@ class GarminApiClientTests {
 	}
 
 	@Test
+	void fetchesActivityDetailWithBearerToken() {
+		server.expect(requestTo("http://localhost/activity-service/activity/42"))
+				.andExpect(header("Authorization", "Bearer token"))
+				.andRespond(withSuccess("{\"activityName\":\"Run\"}", MediaType.APPLICATION_JSON));
+		var response = client.getDetailJson("token", "/activity-service/activity/{id}", "42");
+		assertEquals(200, response.status());
+		assertEquals("Run", response.body().path("activityName").asText());
+		server.verify();
+	}
+
+	@Test
+	void preservesMissingActivityStatus() {
+		server.expect(requestTo("http://localhost/activity-service/activity/42"))
+				.andRespond(withStatus(HttpStatus.NOT_FOUND));
+		assertEquals(404, client.getDetailJson("token", "/activity-service/activity/{id}", "42").status());
+		server.verify();
+	}
+
+	@Test
+	void downloadsFitBytesWithBearerToken() throws Exception {
+		byte[] fit = FitLapDecoderTests.fixture();
+		server.expect(requestTo("http://localhost/download-service/files/activity/42"))
+				.andExpect(header("Authorization", "Bearer token"))
+				.andRespond(withSuccess(fit, MediaType.APPLICATION_OCTET_STREAM));
+		assertEquals(1, FitLapDecoder.decode(client.getFitFile("token", "42")).size());
+		server.verify();
+	}
+
+	@Test
 	void mapsRejectedKeyToBadRequest() {
 		server.expect(requestTo(TOKEN_URL)).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
 		GarminApiClient.GarminApiException ex =

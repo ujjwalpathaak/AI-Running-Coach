@@ -1,0 +1,18 @@
+.strategy-settings {
+  max-width: 42rem;
+  margin: 0 auto;
+}
+
+.strategy-settings > p {
+  color: var(--color-mist);
+}
+
+.strategy-settings .setup-form select {
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(232, 240, 235, 0.18);
+  border-radius: 4px;
+  background: #121a16;
+  color: var(--color-fog);
+  font: inherit;
+}

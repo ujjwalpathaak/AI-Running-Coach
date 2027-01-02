@@ -1,0 +1,12 @@
+{
+  "name": "adaptive-running-coach",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Adaptive Running Coach dashboard",
+  "scripts": {
+    "dev": "npm run dev --prefix client",
+    "dev:client": "npm run dev --prefix client",
+    "install:all": "npm install --prefix client",
+    "build": "npm run build --prefix client"
+  }
+}

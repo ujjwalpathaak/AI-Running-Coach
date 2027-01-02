@@ -1,23 +1,34 @@
-# Running Coach Spring Boot backend
+# Running Coach
 
-This project incrementally migrates the Adaptive Running Coach backend from
-Node.js to Spring Boot.
+Running Coach contains the Spring Boot backend and React dashboard. The legacy
+Node.js backend remains in the separate Adaptive-Running-Coach repository.
 
 ## Requirements
 
 - Java 21
+- Node.js and npm for the dashboard
+- PostgreSQL and Redis for the backend
 
 ## Run
+
+Start the backend from the repository root:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-The application starts on http://localhost:8080 by default. Start the Node.js
-backend on port 4000 as well. The frontend routes `/api/health`,
-`/api/auth/session`, `/api/garmin/status`, `/api/garmin/connection`, the
-exact `/api/garmin/runs` path, and `/api/engine/*` to Spring Boot;
-other API routes use Node.js.
+In another terminal, install the dashboard dependencies once and start Vite:
+
+```bash
+npm run install:all
+npm run dev
+```
+
+The backend runs at http://localhost:8080 and the dashboard at
+http://localhost:5173. Configure `client/.env.local` as described in
+`client/README.md`, and configure the backend environment as described below.
+Vite proxies `/api` to Spring Boot. The legacy Node.js backend is not needed
+for the dashboard; legacy Node-only API endpoints are not migrated.
 
 `GET /api/health` reports whether the Spring Boot application is running. It does
 not check Node.js or other dependencies.
@@ -33,7 +44,13 @@ implemented in Spring Boot. The runs endpoint accepts optional `startDate`,
 is disconnected or a sync fails, and reports sync failures in `syncError`.
 It requests Garmin's running category and shows running and treadmill
 activities; previously saved activities of other types remain stored but hidden.
-Run details and cache operations still use Node.js.
+`GET /api/garmin/runs/{id}` fetches the signed-in athlete's run details,
+including FIT laps when available and derived kilometre splits otherwise.
+Complete details are cached in Redis for one hour per athlete and connection;
+temporary upstream failures are not cached. If Redis is unavailable, the endpoint
+logs the cache failure and fetches without caching. Cached details can remain in
+Redis until expiry after disconnecting, but cannot be accessed through the API
+without that connection.
 Garmin's GMT timestamp or an offset-bearing timestamp is converted to UTC. If a
 running activity has only an ambiguous local timestamp, the sync reports an
 error and retains the previously saved runs instead of guessing its UTC day.
@@ -128,8 +145,8 @@ An existing `run_activities` table from the earlier schema must be
 updated or recreated before using the runs endpoint; it still has `source` and
 the old uniqueness constraint. Legacy Node.js endpoints that query this table
 still expect `source` and are incompatible with the new schema. On a new
-database, initialize the additional tables needed by Node.js using its
-`server/sql/schema.sql` as documented in the Node backend's README. For older
+database, initialize the additional tables needed by Node.js using
+`server/sql/schema.sql` in the legacy repository, as documented in its README. For older
 databases, review the applicable Node.js schema migrations.
 Configure a JDBC URL, database credentials, and Redis as needed:
 

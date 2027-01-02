@@ -1,0 +1,68 @@
+.ai-coach {
+  max-width: 62rem;
+  margin: 0 auto;
+}
+
+.ai-coach a {
+  color: var(--color-fog);
+}
+
+.ai-coach__key-form,
+.ai-coach__chat-form {
+  max-width: none;
+}
+
+.ai-coach__messages {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.ai-coach__message {
+  padding: 0.8rem 1rem;
+  border: 1px solid rgba(232, 240, 235, 0.15);
+  border-radius: 6px;
+}
+
+.ai-coach__message p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ai-coach__dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border: 0;
+  padding: 0;
+}
+
+.ai-coach__dates label {
+  flex: 1 1 10rem;
+}
+
+.ai-coach__dates p {
+  width: 100%;
+  margin: 0;
+}
+
+.setup-form .ai-coach__consent {
+  flex-direction: row;
+  align-items: flex-start;
+  line-height: 1.5;
+}
+
+.ai-coach__consent input {
+  width: auto;
+  margin-top: 0.2rem;
+}
+
+.ai-coach__chat-form textarea {
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(232, 240, 235, 0.18);
+  border-radius: 4px;
+  background: rgba(232, 240, 235, 0.06);
+  color: var(--color-fog);
+  font: inherit;
+  resize: vertical;
+}

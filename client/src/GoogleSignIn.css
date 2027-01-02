@@ -1,0 +1,54 @@
+.google-signin {
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  padding: 1.5rem;
+  background:
+    radial-gradient(ellipse 70% 40% at 100% 0%, rgba(232, 113, 74, 0.12), transparent 50%),
+    linear-gradient(180deg, #0a1f18 0%, #0f2e24 35%, #12241c 100%);
+  color: var(--color-fog);
+}
+
+.google-signin__card {
+  width: min(100%, 28rem);
+  padding: 2rem;
+  border: 1px solid rgba(232, 240, 235, 0.14);
+  border-radius: 6px;
+  background: rgba(18, 26, 22, 0.75);
+}
+
+.google-signin__brand {
+  color: var(--color-coral);
+  font-family: var(--font-display);
+  font-weight: 800;
+}
+
+.google-signin__card h1 {
+  margin: 0.5rem 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 5vw, 2rem);
+  line-height: 1.2;
+}
+
+.google-signin__card > p:not(.google-signin__brand, .google-signin__error) {
+  margin-bottom: 1.5rem;
+  color: var(--color-mist);
+}
+
+.google-signin__error {
+  color: #ffcbb8;
+}
+
+.auth-signout {
+  border: 1px solid rgba(232, 240, 235, 0.25);
+  border-radius: 4px;
+  padding: 0.45rem 0.75rem;
+  background: transparent;
+  color: var(--color-fog);
+  font: inherit;
+  cursor: pointer;
+}
+
+.auth-signout:hover {
+  background: rgba(232, 240, 235, 0.08);
+}
